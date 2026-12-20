@@ -25623,6 +25623,16 @@ async function devUsageLoadTrend(selected) {
             const u = window.currentAppUser;
             const _off = typeof isOfficialUser === 'function' && isOfficialUser();
             if (!u || u.isAnonymous || !window._remoteProtectedInFirestore) { m.classList.add('hidden'); return; }
+            /* アカウントづくり（メール確認・ニックネーム・クラス）が終わるまでは、申請の画面を出さない。終わったら自動で出す */
+            if (!_off) {
+                let _missing = null;
+                try { _missing = await swMissingStep(u); } catch (e) { _missing = null; }
+                if (_missing || (typeof swWizardActive === 'function' && swWizardActive())) {
+                    m.classList.add('hidden');
+                    if (!window._pmSnoWaitTimer) window._pmSnoWaitTimer = setTimeout(() => { window._pmSnoWaitTimer = null; try { pmCheckStudentNo(); } catch (e) {} }, 3000);
+                    return;
+                }
+            }
             if (window._pmIsMember || _off) {
                 const no = await window.AppFirebase.getStudentNo();
                 if (no === undefined) return;
