@@ -25651,7 +25651,7 @@ async function devUsageLoadTrend(selected) {
             }
             pmSnoShow('wait', { no: r.no });
         }
-        window.addEventListener('app-official-resolved', () => { setTimeout(() => { try { pmCheckStudentNo(); } catch (e) {} }, 300); });
+        window.addEventListener('app-official-resolved', () => { setTimeout(() => { try { pmCheckStudentNo(); } catch (e) {} try { pmApplyEmblem(); } catch (e) {} try { pmApplyTachibanaCards(); } catch (e) {} }, 300); });
         async function pmRefreshMembership() {
             window._pmIsMember = false;
             if (window.currentAppUser && window._remoteProtectedInFirestore) window._pmIsMember = await window.AppFirebase.getMembership();
