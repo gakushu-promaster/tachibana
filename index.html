@@ -25699,12 +25699,30 @@ async function devUsageLoadTrend(selected) {
         async function pmApplyTachibanaCards() {
             const sc = document.getElementById('pm-school-card'), lc = document.getElementById('pm-links-card');
             if (!sc || !lc) return;
-            if (!window.currentAppUser || !window._remoteProtectedInFirestore || !pmIsAllowed()) { sc.classList.add('hidden'); lc.classList.add('hidden'); return; }
+            sc.classList.add('hidden');
+            if (!window.currentAppUser || !window._remoteProtectedInFirestore || !pmIsAllowed()) {
+                lc.classList.add('hidden');
+                const ob = document.getElementById('pm-bg-building'); if (ob) ob.remove();
+                document.documentElement.classList.remove('pm-has-bg');
+                return;
+            }
             try {
-                if (!sc.dataset.done) {
+                /* 校舎の絵は、カードではなく、画面の左下に薄く固定して、ボタンなどの後ろに出し続ける（スクロールしても動かない） */
+                if (!document.getElementById('pm-bg-building')) {
                     const b = await window.AppFirebase.getBuilding();
-                    if (b && typeof b.img === 'string' && /^data:image\/(svg\+xml|png|jpeg|webp);base64,[A-Za-z0-9+\/=]+$/.test(b.img)) {
-                        document.getElementById('pm-school-img').src = b.img; sc.classList.remove('hidden'); sc.dataset.done = '1';
+                    if (b && typeof b.img === 'string' && /^data:image\/(svg\+xml|png|jpeg|webp);base64,[A-Za-z0-9+\/=]+$/.test(b.img) && !document.getElementById('pm-bg-building')) {
+                        if (!document.getElementById('pm-bg-style')) {
+                            const st = document.createElement('style'); st.id = 'pm-bg-style';
+                            st.textContent = 'html.pm-has-bg:not(.dark) body, html.pm-has-bg.dark body { background-color: transparent !important; }'
+                                + 'html.pm-has-bg.dark { background-color: #0e1913 !important; }'
+                                + '#pm-bg-building { position: fixed; left: -8px; bottom: 64px; width: min(88vw, 480px); aspect-ratio: 520 / 310; z-index: -1; pointer-events: none; opacity: .16; background-repeat: no-repeat; background-position: left bottom; background-size: contain; }'
+                                + 'html.dark #pm-bg-building { opacity: .12; }';
+                            document.head.appendChild(st);
+                        }
+                        const bg = document.createElement('div'); bg.id = 'pm-bg-building'; bg.setAttribute('aria-hidden', 'true');
+                        bg.style.backgroundImage = 'url("' + b.img + '")';
+                        document.body.appendChild(bg);
+                        document.documentElement.classList.add('pm-has-bg');
                     }
                 }
             } catch (e) {}
