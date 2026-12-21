@@ -1971,6 +1971,7 @@ details.pm-ex>.pm-ex-in{padding:2px 14px 14px;display:flex;flex-direction:column
 .pm-rs.pm-rs-tabs>div[id^="section-"].pm-rs-on{animation:pmRsIn .28s ease-out both!important}
 @media(prefers-reduced-motion:reduce){.pm-rs.pm-rs-tabs>div[id^="section-"].pm-rs-on{animation:none!important}}
 </style>
+<style>#dev-settings-modal,#dev-floating-indicator{display:none!important}</style>
 </head>
 <body class="bg-white dark:bg-black text-slate-800 dark:text-slate-100 min-h-screen flex flex-col font-sans transition-colors duration-500 antialiased relative overflow-x-hidden w-full" style="padding-bottom: 72px;">
 <div id="pm-splash" role="img" aria-label="学習ProMaster">
@@ -10120,6 +10121,14 @@ return `${linkEl.open} class="relative block pb-3 border-b border-slate-200 dark
                 const res = await fetch(REMOTE_CONFIG_URL + '?t=' + Date.now(), { cache: 'no-store' });
                 if (!res.ok) return;
                 const cfg = await res.json();
+                /* 開発者サイトで編集する設定（お知らせ・利用規約・モード）は、Firestore の publicConfig/main から読み、config.json の内容に重ねる */
+                try {
+                    const pr = await fetch('https://firestore.googleapis.com/v1/projects/gakushu-promaster-tachibana/databases/(default)/documents/publicConfig/main', { cache: 'no-store' });
+                    if (pr.ok) {
+                        const pj = await pr.json(); const js = pj && pj.fields && pj.fields.json && pj.fields.json.stringValue;
+                        if (js) { const po = JSON.parse(js); if (po && typeof po === 'object' && !Array.isArray(po)) ['announcements', 'termsConfig', 'featureFlags'].forEach(k => { if (k in po) cfg[k] = po[k]; }); }
+                    }
+                } catch (e) {}
                 remoteConfig = cfg;
                 applyTermsConfig(cfg.termsConfig);
 
@@ -22062,6 +22071,7 @@ async function devAuthSync() {
     return devAutoEnter();
 }
 async function devAutoEnter() {
+    return; /* 開発者モードは廃止（管理は、別の開発者サイトで行う） */
     if (devUnlocked || _devEntering) return;
     const u = window.currentAppUser;
     if (!u || !window.AppFirebase) return;
@@ -22077,6 +22087,7 @@ async function devAutoEnter() {
 
 
         function devEnter() {
+    return; /* 開発者モードは廃止 */
     devUnlocked = true;
     try { showToast('開発者モードに入りました。左下の丸いボタンを押すと開発者ページを開けます'); } catch (e) {}
     updateDevFloatingIndicator();
