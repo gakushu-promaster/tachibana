@@ -813,7 +813,7 @@ function pHome(b) {
   b.append(h('div', { class: 'cols' },
     h('div', { class: 'card stack' }, liveBadge(), h('div', { class: 'kpis', style: 'grid-template-columns:repeat(2,1fr)' }, h('div', { class: 'kpi' }, h('small', { text: '担当の語数' }), h('b', { text: wordsOf(me) + '語' }))),
       h('p', { class: 'small muted', text: '入力時間は、「データ入力」で文字を打っている間だけ集計されます。8秒以上手が止まると、その間は数えません。' })),
-    h('div', { class: 'card stack' }, h('b', { text: '分配' }), (() => { const po = S.payouts.find(p => p.uid === uid); return po ? h('div', { class: 'kpi' }, h('small', { text: 'これまでの分配の合計' }), h('b', { text: yen(po.amount) })) : h('p', { class: 'small muted', text: 'まだ分配がありません。承認された語数に応じて、毎日、自動で計算されます。' }); })())));
+    h('div', { class: 'card stack' }, h('b', { text: '分配' }), (() => { const po = S.payouts.find(p => p.uid === uid); return po ? h('div', { class: 'kpi' }, h('small', { text: po.final ? '確定した金額' : 'いまの見込み金額' }), h('b', { text: yen(po.amount) })) : h('p', { class: 'small muted', text: 'まだ分配がありません。期間が始まると、毎日の朝に、持ち分に応じて計算されます。' }); })())));
   const mySets = SET_KEYS.filter(k => rangeOf(me, k));
   if (!mySets.length) return b.append(h('div', { class: 'notice notice-info', text: 'まだ担当の範囲が決まっていません。開発者が割り振ると、ここに出ます。' }));
   b.append(h('div', { class: 'setcards' }, mySets.map(k => { const r = rangeOf(me, k), tot = r.b - r.a + 1, a2 = inRangeCount(uid, k, 'approved'), pe = inRangeCount(uid, k, 'pending'), rj = inRangeCount(uid, k, 'rejected');
@@ -1188,11 +1188,12 @@ function pEntry(b) {
 function pPay(b) {
   const po = S.payouts.find(p => p.uid === me.id);
   const dayLabel = d => d.slice(5).replace('-', '/') + '（' + '日月火水木金土'[new Date(d + 'T00:00:00Z').getUTCDay()] + '）';
+  const pctOf = x => (Number(x || 0) * 100).toFixed(1) + '%';
   b.append(h('div', { class: 'card stack' }, h('b', { text: '分配' }),
-    po ? h('div', { class: 'kpis' }, h('div', { class: 'kpi', style: 'grid-column:span 2' }, h('small', { text: 'これまでの分配の合計' }), h('b', { text: yen(po.amount) })), h('div', { class: 'kpi' }, h('small', { text: '入力時間' }), h('b', { text: hms(po.sec) })), h('div', { class: 'kpi' }, h('small', { text: '承認された語数（合計）' }), h('b', { text: po.words + '語' })))
-    : me.noPay ? h('p', { class: 'muted', text: '管理者は、分配の対象外（0円）です。' }) : h('p', { class: 'muted', text: '分配は、まだありません。毎日、その日に承認された語数の割合で、決まった金額が分けられます。' }),
-    po && po.days && Object.keys(po.days).length ? h('div', { class: 'stack' }, h('b', { text: '日ごとの内訳（新しい順）' }), Object.keys(po.days).sort().reverse().slice(0, 14).map(d => h('div', { class: 'row' }, h('div', { class: 'r1' }, h('span', { class: 'nm', text: dayLabel(d) }), h('b', { text: yen(po.days[d].a) })), h('div', { class: 'mini', text: '承認された語数 ' + po.days[d].w + '語' })))) : null,
-    h('p', { class: 'small muted', text: '金額は、毎日、その日に承認された語数の割合で、決まった金額を、対象のスタッフで分けたものです。承認された語が多い日ほど、その日の分配は多くなります。毎日の朝に、自動で更新されます。' })));
+    po ? h('div', { class: 'kpis' }, h('div', { class: 'kpi', style: 'grid-column:span 2' }, h('small', { text: po.final ? '確定した金額' : 'いまの見込み金額' }), h('b', { text: yen(po.amount) })), h('div', { class: 'kpi' }, h('small', { text: 'いまの持ち分' }), h('b', { text: pctOf(po.share) })), h('div', { class: 'kpi' }, h('small', { text: '承認された語数（累計）' }), h('b', { text: po.words + '語' })), h('div', { class: 'kpi' }, h('small', { text: '入力時間' }), h('b', { text: hms(po.sec) })))
+    : me.noPay ? h('p', { class: 'muted', text: '管理者は、分配の対象外（0円）です。' }) : h('p', { class: 'muted', text: '分配は、まだ始まっていません。期間が始まると、毎日の朝に、持ち分と見込み金額が出ます。' }),
+    po && po.days && Object.keys(po.days).length ? h('div', { class: 'stack' }, h('b', { text: '日ごとの持ち分（新しい順）' }), Object.keys(po.days).sort().reverse().slice(0, 14).map(d => h('div', { class: 'row' }, h('div', { class: 'r1' }, h('span', { class: 'nm', text: dayLabel(d) + ' の終わり' }), h('b', { text: yen(po.days[d].a) })), h('div', { class: 'mini', text: '持ち分 ' + pctOf(po.days[d].s) + '　その日の承認 ' + (po.days[d].w || 0) + '語（累計 ' + (po.days[d].c || 0) + '語）' })))) : null,
+    h('p', { class: 'small muted', text: '期間の総額を、期間の初めからの、承認された語数の累計の割合で、分けています。初日は、全員が均等です。毎日の朝に更新され、持ち分に合わせて、担当（仕事量）も変わります。期間の最後の日の持ち分が、給料です。全体が終わっていない場合は、終わった割合だけ、総額が減ります。' })));
 }
 
 /* ---------- 開発者：確認して反映 ---------- */
@@ -1350,17 +1351,19 @@ function pTime(b) {
       rows.length ? h('div', { class: 'scroll' }, h('table', { class: 'pay' }, h('tr', null, h('th', { text: '日付' }), h('th', { text: '入力時間' })), rows.slice(0, 60).map(t => h('tr', null, h('td', { text: t.date }), h('td', { text: hms(t.sec) }))))) : h('div', { class: 'mini', text: 'まだ記録はありません' })));
   });
 }
-/* 開発者：分配（毎日、自動で計算される。ここでは、結果の確認だけ） */
+/* 開発者：分配（期間・持ち分。毎日、自動で計算される。ここでは、結果の確認だけ） */
 function pPayroll(b) {
-  const pays = S.payouts.slice().sort((a, z) => String(staffName(a.uid)).localeCompare(String(staffName(z.uid)), 'ja'));
+  const pays = S.payouts.slice().sort((a, z) => (Number(z.share) || 0) - (Number(a.share) || 0));
   const lastDay = po => { const k = Object.keys(po.days || {}).sort(); return k.length ? k[k.length - 1] : ''; };
+  const pct = x => (Number(x || 0) * 100).toFixed(1) + '%';
+  const fin = pays.length && pays.every(p => p.final);
   b.append(h('div', { class: 'notice notice-warn', text: '注意：応援プロジェクトの協力金は、サーバー・API代に使うと募集ページに書いています。協力金から分配すると、説明と食い違います。分配の財源を別にするか、募集ページの使い道の説明を変えてください。' }));
-  b.append(h('div', { class: 'card stack' }, h('b', { text: '分配（毎日、自動で計算）' }),
-    h('p', { class: 'small muted', text: '毎日の朝に、前の日に承認された語数の割合で、1日の総額を分けて、積み上げています。設定・試運転・手動の実行は、開発者サイトの「スタッフ自動」で行います。ここでは、結果の確認だけができます。' }),
-    pays.length ? h('div', { class: 'scroll' }, h('table', { class: 'pay' }, h('tr', null, ['名前', '承認された語数（合計）', '分配の合計', '直近の日', '直近の金額'].map(t => h('th', { text: t }))),
-      pays.map(po => { const d = lastDay(po), x = d ? po.days[d] : null; return h('tr', null, h('td', { text: staffName(po.uid) }), h('td', { text: (po.words || 0) + '語' }), h('td', { text: yen(po.amount), style: 'font-weight:800' }), h('td', { text: d ? d.slice(5).replace('-', '/') : '—' }), h('td', { text: x ? yen(x.a) + '（' + x.w + '語）' : '—' })); }),
-      h('tr', null, h('td', { text: '合計', style: 'font-weight:800' }), h('td', { text: pays.reduce((a, p) => a + (p.words || 0), 0) + '語' }), h('td', { text: yen(pays.reduce((a, p) => a + (p.amount || 0), 0)), style: 'font-weight:800' }), h('td'), h('td')))) : empty('まだ分配の記録がありません。自動運用を有効にすると、毎日、積み上がります。'),
-    h('div', { style: 'display:flex;gap:8px;flex-wrap:wrap' }, h('button', { class: 'btn btn-ghost', type: 'button', disabled: !pays.length, onclick: () => copyText(['名前\t承認された語数\t分配の合計'].concat(pays.map(p => [staffName(p.uid), p.words || 0, p.amount || 0].join('\t'))).join('\n')) }, '表をコピー'))));
+  b.append(h('div', { class: 'card stack' }, h('b', { text: '分配（期間の総額を、持ち分で分ける）' }),
+    h('p', { class: 'small muted', text: '毎日の朝に、期間の初めからの、承認された語数の累計の割合で、持ち分を決めています。期間の最後の日の持ち分が、給料です。期間・総額・試運転・手動の実行は、開発者サイトの「スタッフ自動」で行います。ここでは、結果の確認だけができます。' + (fin ? '（期間が終わり、確定しています）' : '') }),
+    pays.length ? h('div', { class: 'scroll' }, h('table', { class: 'pay' }, h('tr', null, ['名前', '承認された語数（累計）', '持ち分', fin ? '確定した金額' : '見込み金額', '更新日'].map(t => h('th', { text: t }))),
+      pays.map(po => { const d = lastDay(po); return h('tr', null, h('td', { text: staffName(po.uid) }), h('td', { text: (po.words || 0) + '語' }), h('td', { text: pct(po.share) }), h('td', { text: yen(po.amount), style: 'font-weight:800' }), h('td', { text: d ? d.slice(5).replace('-', '/') : '—' })); }),
+      h('tr', null, h('td', { text: '合計', style: 'font-weight:800' }), h('td', { text: pays.reduce((a, p) => a + (p.words || 0), 0) + '語' }), h('td', { text: pct(pays.reduce((a, p) => a + (Number(p.share) || 0), 0)) }), h('td', { text: yen(pays.reduce((a, p) => a + (p.amount || 0), 0)), style: 'font-weight:800' }), h('td')))) : empty('まだ分配の記録がありません。「スタッフ自動」で期間を設定して有効にすると、毎日、更新されます。'),
+    h('div', { style: 'display:flex;gap:8px;flex-wrap:wrap' }, h('button', { class: 'btn btn-ghost', type: 'button', disabled: !pays.length, onclick: () => copyText(['名前\t承認された語数\t持ち分%\t金額'].concat(pays.map(p => [staffName(p.uid), p.words || 0, ((Number(p.share) || 0) * 100).toFixed(1), p.amount || 0].join('\t'))).join('\n')) }, '表をコピー'))));
 }
 boot();
 </script>
