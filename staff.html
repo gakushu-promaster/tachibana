@@ -813,7 +813,7 @@ function pHome(b) {
   b.append(h('div', { class: 'cols' },
     h('div', { class: 'card stack' }, liveBadge(), h('div', { class: 'kpis', style: 'grid-template-columns:repeat(2,1fr)' }, h('div', { class: 'kpi' }, h('small', { text: '担当の語数' }), h('b', { text: wordsOf(me) + '語' }))),
       h('p', { class: 'small muted', text: '入力時間は、「データ入力」で文字を打っている間だけ集計されます。8秒以上手が止まると、その間は数えません。' })),
-    h('div', { class: 'card stack' }, h('b', { text: '分配' }), (() => { const po = S.payouts.find(p => p.uid === uid); return po ? h('div', { class: 'kpi' }, h('small', { text: '確定した金額' }), h('b', { text: yen(po.amount) })) : h('p', { class: 'small muted', text: 'まだ確定していません。確定すると、ここに金額が出ます。' }); })())));
+    h('div', { class: 'card stack' }, h('b', { text: '分配' }), (() => { const po = S.payouts.find(p => p.uid === uid); return po ? h('div', { class: 'kpi' }, h('small', { text: 'これまでの分配の合計' }), h('b', { text: yen(po.amount) })) : h('p', { class: 'small muted', text: 'まだ分配がありません。承認された語数に応じて、毎日、自動で計算されます。' }); })())));
   const mySets = SET_KEYS.filter(k => rangeOf(me, k));
   if (!mySets.length) return b.append(h('div', { class: 'notice notice-info', text: 'まだ担当の範囲が決まっていません。開発者が割り振ると、ここに出ます。' }));
   b.append(h('div', { class: 'setcards' }, mySets.map(k => { const r = rangeOf(me, k), tot = r.b - r.a + 1, a2 = inRangeCount(uid, k, 'approved'), pe = inRangeCount(uid, k, 'pending'), rj = inRangeCount(uid, k, 'rejected');
@@ -1187,10 +1187,12 @@ function pEntry(b) {
 }
 function pPay(b) {
   const po = S.payouts.find(p => p.uid === me.id);
+  const dayLabel = d => d.slice(5).replace('-', '/') + '（' + '日月火水木金土'[new Date(d + 'T00:00:00Z').getUTCDay()] + '）';
   b.append(h('div', { class: 'card stack' }, h('b', { text: '分配' }),
-    po ? h('div', { class: 'kpis' }, h('div', { class: 'kpi', style: 'grid-column:span 2' }, h('small', { text: '確定した金額' }), h('b', { text: yen(po.amount) })), h('div', { class: 'kpi' }, h('small', { text: '入力時間' }), h('b', { text: hms(po.sec) })), h('div', { class: 'kpi' }, h('small', { text: '担当の語数' }), h('b', { text: po.words + '語' })))
-      : me.noPay ? h('p', { class: 'muted', text: '管理者は、分配の対象外（0円）です。' }) : h('p', { class: 'muted', text: '分配は、まだ確定していません。開発者が、入力時間と担当の語数をもとに確定すると、ここに金額が出ます。' }),
-    h('p', { class: 'small muted', text: '金額は、開発者が決めた総額を、入力時間と担当の語数の割合で分けたものです。' })));
+    po ? h('div', { class: 'kpis' }, h('div', { class: 'kpi', style: 'grid-column:span 2' }, h('small', { text: 'これまでの分配の合計' }), h('b', { text: yen(po.amount) })), h('div', { class: 'kpi' }, h('small', { text: '入力時間' }), h('b', { text: hms(po.sec) })), h('div', { class: 'kpi' }, h('small', { text: '承認された語数（合計）' }), h('b', { text: po.words + '語' })))
+    : me.noPay ? h('p', { class: 'muted', text: '管理者は、分配の対象外（0円）です。' }) : h('p', { class: 'muted', text: '分配は、まだありません。毎日、その日に承認された語数の割合で、決まった金額が分けられます。' }),
+    po && po.days && Object.keys(po.days).length ? h('div', { class: 'stack' }, h('b', { text: '日ごとの内訳（新しい順）' }), Object.keys(po.days).sort().reverse().slice(0, 14).map(d => h('div', { class: 'row' }, h('div', { class: 'r1' }, h('span', { class: 'nm', text: dayLabel(d) }), h('b', { text: yen(po.days[d].a) })), h('div', { class: 'mini', text: '承認された語数 ' + po.days[d].w + '語' })))) : null,
+    h('p', { class: 'small muted', text: '金額は、毎日、その日に承認された語数の割合で、決まった金額を、対象のスタッフで分けたものです。承認された語が多い日ほど、その日の分配は多くなります。毎日の朝に、自動で更新されます。' })));
 }
 
 /* ---------- 開発者：確認して反映 ---------- */
@@ -1348,33 +1350,17 @@ function pTime(b) {
       rows.length ? h('div', { class: 'scroll' }, h('table', { class: 'pay' }, h('tr', null, h('th', { text: '日付' }), h('th', { text: '入力時間' })), rows.slice(0, 60).map(t => h('tr', null, h('td', { text: t.date }), h('td', { text: hms(t.sec) }))))) : h('div', { class: 'mini', text: 'まだ記録はありません' })));
   });
 }
-/* 開発者：分配（総額を、入力時間と担当の語数の割合で分ける） */
-function shares() {
-  const all = S.staff.filter(s => s.active && wordsOf(s) > 0), list = all.filter(s => !s.noPay), P = Math.max(0, parseInt(S.settings.pool) || 0), wT = Math.max(0, Math.min(100, parseInt(S.settings.wTime) || 0)) / 100;
-  const sumSec = list.reduce((a, s) => a + secOf(s.id), 0), sumW = list.reduce((a, s) => a + wordsOf(s), 0);
-  const rows = list.map(s => { const ts = sumSec > 0 ? secOf(s.id) / sumSec : 0, ws = sumW > 0 ? wordsOf(s) / sumW : 0; const sh = sumSec > 0 && sumW > 0 ? wT * ts + (1 - wT) * ws : (sumW > 0 ? ws : ts); return { s, sec: secOf(s.id), words: wordsOf(s), ts, ws, share: sh, amount: 0 }; });
-  const tot = rows.reduce((a, r) => a + r.share, 0) || 1; rows.forEach(r => r.share = r.share / tot);
-  const raw = rows.map(r => P * r.share); rows.forEach((r, i) => r.amount = Math.floor(raw[i]));
-  let rest = P - rows.reduce((a, r) => a + r.amount, 0); raw.map((v, i) => [v - Math.floor(v), i]).sort((a, z) => z[0] - a[0]).forEach(([, i]) => { if (rest > 0) { rows[i].amount++; rest--; } });
-  all.filter(s => s.noPay).forEach(s => rows.push({ s, sec: secOf(s.id), words: wordsOf(s), ts: 0, ws: 0, share: 0, amount: 0, noPay: true }));   // 管理者など：分配なし（0円）
-  return { rows, P };
-}
+/* 開発者：分配（毎日、自動で計算される。ここでは、結果の確認だけ） */
 function pPayroll(b) {
-  const { rows, P } = shares();
-  const pool = h('input', { type: 'number', class: 'sm', style: 'width:130px', min: '0', max: '10000000', value: String(P || ''), placeholder: '総額（円）', inputmode: 'numeric' });
-  const wt = h('input', { type: 'number', class: 'sm', style: 'width:84px', min: '0', max: '100', value: String(S.settings.wTime), inputmode: 'numeric' });
+  const pays = S.payouts.slice().sort((a, z) => String(staffName(a.uid)).localeCompare(String(staffName(z.uid)), 'ja'));
+  const lastDay = po => { const k = Object.keys(po.days || {}).sort(); return k.length ? k[k.length - 1] : ''; };
   b.append(h('div', { class: 'notice notice-warn', text: '注意：応援プロジェクトの協力金は、サーバー・API代に使うと募集ページに書いています。協力金から分配すると、説明と食い違います。分配の財源を別にするか、募集ページの使い道の説明を変えてください。' }));
-  b.append(h('div', { class: 'card stack' }, h('b', { text: '分配' }),
-    h('div', { class: 'acts', style: 'display:flex;gap:8px;flex-wrap:wrap;align-items:center' }, h('span', { class: 'mini', text: '総額' }), pool, h('span', { class: 'mini', text: '入力時間の比重' }), wt, h('span', { class: 'mini', text: '％（残りは担当の語数）' }),
-      h('button', { class: 'btn btn-ghost btn-sm', type: 'button', onclick: async () => { const d = { pool: Math.max(0, parseInt(pool.value) || 0), wTime: Math.max(0, Math.min(100, parseInt(wt.value) || 0)) }; try { await F.setDoc(F.doc(db, 'staff_settings', 'main'), d); S.settings = d; toast('保存しました'); draw(); } catch (e) { toast(msgOf(e)); } } }, '保存')),
-    rows.length ? h('div', { class: 'scroll' }, h('table', { class: 'pay' }, h('tr', null, ['名前', '入力時間', '担当語数', '時間の割合', '語数の割合', '配分', '金額', '確定'].map(t => h('th', { text: t }))),
-      rows.map(r => { const po = S.payouts.find(p => p.uid === r.s.id); return h('tr', null, h('td', { text: r.s.name + (r.noPay ? '（分配なし）' : '') }), h('td', { text: hms(r.sec) }), h('td', { text: r.words + '語' }), h('td', { text: (r.ts * 100).toFixed(1) + '%' }), h('td', { text: (r.ws * 100).toFixed(1) + '%' }), h('td', { text: (r.share * 100).toFixed(1) + '%' }), h('td', { text: yen(r.amount), style: 'font-weight:800' }), h('td', { text: po ? yen(po.amount) : '—' })); }),
-      h('tr', null, h('td', { text: '合計', style: 'font-weight:800' }), h('td', { text: hms(rows.reduce((a, r) => a + r.sec, 0)) }), h('td', { text: rows.reduce((a, r) => a + r.words, 0) + '語' }), h('td'), h('td'), h('td'), h('td', { text: yen(rows.reduce((a, r) => a + r.amount, 0)) }), h('td')))) : empty('担当の範囲が決まっているスタッフが、まだいません。'),
-    !P && rows.some(r => !r.noPay) ? h('div', { class: 'notice notice-err', text: '総額が未設定です。総額を入れて保存してください。' }) : null,
-    h('div', { style: 'display:flex;gap:8px;flex-wrap:wrap' },
-      h('button', { class: 'btn btn-primary', type: 'button', disabled: !rows.some(r => !r.noPay) || !P, onclick: async () => { if (!confirm('この金額で確定して、各スタッフに公開します。')) return; try { const bt = F.writeBatch(db); rows.forEach(r => { const d = { uid: r.s.id, amount: r.amount, sec: r.sec, words: r.words, publishedAt: F.serverTimestamp() }; bt.set(F.doc(db, 'staff_payouts', r.s.id), d); const i = S.payouts.findIndex(p => p.uid === r.s.id); const o = { id: r.s.id, ...d }; i >= 0 ? S.payouts[i] = o : S.payouts.push(o); }); await bt.commit(); toast('確定して公開しました'); draw(); } catch (e) { toast(msgOf(e)); } } }, '確定して公開'),
-      h('button', { class: 'btn btn-ghost', type: 'button', disabled: !rows.length, onclick: () => copyText(['名前\t入力時間(分)\t担当語数\t配分%\t金額'].concat(rows.map(r => [r.s.name, Math.round(r.sec / 60), r.words, (r.share * 100).toFixed(1), r.amount].join('\t'))).join('\n')) }, '表をコピー')),
-    h('p', { class: 'small muted', text: '配分＝（時間の割合×時間の比重）＋（語数の割合×語数の比重）。端数は、大きい順に1円ずつ配って、総額とぴったり合わせています。「確定して公開」を押すまで、スタッフには金額が見えません。確定後に時間が増えたときは、もう一度確定すると上書きされます。'})));
+  b.append(h('div', { class: 'card stack' }, h('b', { text: '分配（毎日、自動で計算）' }),
+    h('p', { class: 'small muted', text: '毎日の朝に、前の日に承認された語数の割合で、1日の総額を分けて、積み上げています。設定・試運転・手動の実行は、開発者サイトの「スタッフ自動」で行います。ここでは、結果の確認だけができます。' }),
+    pays.length ? h('div', { class: 'scroll' }, h('table', { class: 'pay' }, h('tr', null, ['名前', '承認された語数（合計）', '分配の合計', '直近の日', '直近の金額'].map(t => h('th', { text: t }))),
+      pays.map(po => { const d = lastDay(po), x = d ? po.days[d] : null; return h('tr', null, h('td', { text: staffName(po.uid) }), h('td', { text: (po.words || 0) + '語' }), h('td', { text: yen(po.amount), style: 'font-weight:800' }), h('td', { text: d ? d.slice(5).replace('-', '/') : '—' }), h('td', { text: x ? yen(x.a) + '（' + x.w + '語）' : '—' })); }),
+      h('tr', null, h('td', { text: '合計', style: 'font-weight:800' }), h('td', { text: pays.reduce((a, p) => a + (p.words || 0), 0) + '語' }), h('td', { text: yen(pays.reduce((a, p) => a + (p.amount || 0), 0)), style: 'font-weight:800' }), h('td'), h('td')))) : empty('まだ分配の記録がありません。自動運用を有効にすると、毎日、積み上がります。'),
+    h('div', { style: 'display:flex;gap:8px;flex-wrap:wrap' }, h('button', { class: 'btn btn-ghost', type: 'button', disabled: !pays.length, onclick: () => copyText(['名前\t承認された語数\t分配の合計'].concat(pays.map(p => [staffName(p.uid), p.words || 0, p.amount || 0].join('\t'))).join('\n')) }, '表をコピー'))));
 }
 boot();
 </script>
