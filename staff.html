@@ -435,6 +435,8 @@ body.fs .fab{bottom:150px}
 .composer .imgbtn{flex:none;min-height:44px}
 .env-chip{display:inline-block;margin-left:.5rem;padding:.12rem .6rem;border-radius:999px;font-size:11px;font-weight:800;letter-spacing:.12em;color:#1f5e41;background:rgba(27,122,82,.12);border:1px solid rgba(27,122,82,.3)}
 @media (prefers-color-scheme:dark){.env-chip{color:#8fc4a5;background:rgba(143,196,165,.12);border-color:rgba(143,196,165,.3)}}
+/* ボタンの列は、間をあけて折り返す */
+.acts{display:flex;flex-wrap:wrap;gap:12px;align-items:center}
 </style>
 </head>
 <body>
@@ -1511,15 +1513,15 @@ function pReview(b) {
     try { for (const e of bad) await decide([e], 'rejected', ('自動チェック：' + checkEntry(e).join('、')).slice(0, 200)); toast(bad.length + ' 件を送り返しました'); } catch (e) { toast(msgOf(e)); } draw();
   } }, '自動チェックに当たった ' + bad.length + ' 件を送り返す'));
   const who = [...new Set(all.map(e => e.uid))];
-  const chip = (id, label) => h('button', { class: 'btn btn-sm ' + (revWho === id ? 'btn-primary' : 'btn-ghost'), type: 'button', onclick: () => { revWho = id; revSel.clear(); draw(); } }, label);
-  b.append(h('div', { class: 'acts', style: 'flex-wrap:wrap' }, chip('', 'すべて ' + all.length), who.map(id => chip(id, staffName(id) + ' ' + all.filter(e => e.uid === id).length))));
+  const chip = (id, label) => h('button', { class: 'btn btn-sm ' + (revWho === id ? 'btn-primary' : 'btn-ghost'), type: 'button', 'aria-pressed': String(revWho === id), style: 'border-radius:999px;padding:8px 18px', onclick: () => { revWho = id; revSel.clear(); draw(); } }, label);
+  b.append(h('div', { class: 'mini', style: 'margin:18px 0 8px', text: '表示する人' }), h('div', { style: 'display:flex;flex-wrap:wrap;gap:12px;margin-bottom:18px' }, chip('', 'すべて ' + all.length), who.map(id => chip(id, staffName(id) + ' ' + all.filter(e => e.uid === id).length))));
   const bulk = (arr, label) => { if (!arr.length) return toast('対象がありません。'); if (confirm(label + ' ' + arr.length + ' 件をOKにして、アプリに反映します。')) { revSel.clear(); run(arr, 'approved', '', 'OKにして、アプリに反映しました'); } };
   const selBtn = h('button', { class: 'btn btn-primary btn-sm', type: 'button', onclick: () => bulk(sel(), '選んだ') });
-  const count = () => { selBtn.textContent = '選んだ ' + sel().length + ' 件をOK'; };
+  const count = () => { const n = sel().length; selBtn.textContent = '✓ 選んだ ' + n + ' 件をOK'; selBtn.style.display = n ? '' : 'none'; };
   count();
-  b.append(h('div', { class: 'acts', style: 'position:sticky;top:0;z-index:5;background:var(--card,#fff);padding:8px;border:1px solid var(--line);border-radius:8px;flex-wrap:wrap' },
-    h('button', { class: 'btn btn-primary btn-sm', type: 'button', onclick: () => bulk(ok, '気になる点のない') }, '問題なし ' + ok.length + ' 件をOK'), selBtn,
-    h('button', { class: 'btn btn-ghost btn-sm', type: 'button', onclick: () => bulk(shown, '表示中の') }, '表示中をすべてOK')));
+  b.append(h('div', { style: 'position:sticky;top:0;z-index:5;display:flex;flex-direction:column;gap:12px;background:var(--card,var(--bg));padding:14px;margin-bottom:16px;border:1px solid var(--line);border-radius:10px' },
+    h('button', { class: 'btn btn-primary', type: 'button', style: 'width:100%;padding:12px', onclick: () => bulk(ok, '気になる点のない') }, '✓ 問題なしの ' + ok.length + ' 件をまとめてOK'), selBtn,
+    ok.length < shown.length ? h('button', { class: 'btn btn-ghost btn-sm', type: 'button', style: 'align-self:flex-end', onclick: () => bulk(shown, '表示中の') }, '要注意も含めて ' + shown.length + ' 件すべてOK') : null));
   const reject = (e, r) => { if (r === null) return; revSel.delete(e.id); run([e], 'rejected', r.trim().slice(0, 200), '差し戻しました'); };
   shown.forEach(e => b.append(h('div', { class: 'row', style: warnsOf(e).length ? 'border-left:4px solid #d97706;padding-left:10px' : '' }, h('div', { class: 'r1' }, h('input', { type: 'checkbox', checked: revSel.has(e.id), 'aria-label': entryTitle(e) + 'を選ぶ', style: 'width:22px;height:22px', onchange: (ev) => { if (ev.target.checked) revSel.add(e.id); else revSel.delete(e.id); count(); } }), h('span', { class: 'nm', text: entryTitle(e) }), h('span', { class: 'mini', text: staffName(e.uid) })),
     h('div', { class: 'mini', text: '送信：' + msgTime(secs(e.createdAt)) + (secs(e.updatedAt) > secs(e.createdAt) ? '　更新：' + msgTime(secs(e.updatedAt)) : '') }),
