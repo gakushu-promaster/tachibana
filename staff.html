@@ -572,7 +572,7 @@ async function load() {
   draw();
   watchChat();
 }
-const STAFF_TABS = [['home', 'ホーム'], ['entry', 'データ入力'], ['pay', '分配'], ['room', '全員チャット']];
+const STAFF_TABS = [['home', 'ホーム'], ['entry', 'データ入力'], ['pay', '分配'], ['hand', '担当を渡す'], ['room', '全員チャット']];
 const ADMIN_TABS = [['review', '確認して反映'], ['data', '承認済みの一覧'], ['qa', 'チャット'], ['people', 'スタッフ・担当'], ['progress', '進捗'], ['time', '作業時間'], ['payroll', '分配']];
 const tabs = () => preview ? STAFF_TABS : [].concat(me ? STAFF_TABS : [], me && isOfficial ? [['|', '']] : [], isOfficial ? (me ? ADMIN_TABS : [['room', '全員チャット'], ...ADMIN_TABS]) : []);
 const pendCount = () => entriesIn(null, null, 'pending').length;
@@ -782,7 +782,7 @@ function draw() {
   const bar_ = h('div', { class: 'tabs', role: 'tablist' }, tabs().map(([k, l]) => k === '|' ? h('span', { class: 'sepv' }) : h('button', { role: 'tab', 'data-k': k, 'aria-selected': String(tab === k), onclick: async () => { await flush(); tab = k; draw(); } }, l + (k === 'review' && pendCount() ? '（' + pendCount() + '）' : ''))));
   const body = h('div', { class: 'panel' });
   qaRefresh = null;
-  ({ room: pRoom, home: pHome, entry: pEntry, qa: pQA, pay: pPay, review: pReview, data: pData, people: pPeople, progress: pProgress, time: pTime, payroll: pPayroll })[tab](body);
+  ({ hand: pHand, room: pRoom, home: pHome, entry: pEntry, qa: pQA, pay: pPay, review: pReview, data: pData, people: pPeople, progress: pProgress, time: pTime, payroll: pPayroll })[tab](body);
   const banner = preview ? h('div', { class: 'banner' }, h('span', { text: 'プレビュー中：' + preview.name + ' さんに見える画面です（入力や変更はできません）' }), h('button', { class: 'btn btn-primary btn-sm', type: 'button', onclick: () => { preview = null; me = realMe; tab = 'people'; draw(); } }, '開発者の画面に戻る')) : null;
   document.body.classList.toggle('fs', tab === 'entry'); document.body.classList.toggle('showprev', prevOn);
   view.replaceChildren(...[banner].filter(Boolean), h('div', { class: 'pgtitle' }, h('p', { class: 'eyebrow' }, preview ? 'スタッフ（プレビュー）' : (isOfficial && !me ? '開発者' : 'スタッフ')), h('h1', { style: 'font-size:24px', text: me ? me.name + ' さん' : 'スタッフ管理' })), bar_, body);
@@ -1264,7 +1264,73 @@ function editEntry(e, row) {
   row.append(h('div', { class: 'edit stack' }, F_.map(([, l], i) => h('label', { class: 'mini' }, l, ins[i])),
     h('div', { class: 'acts' }, h('button', { class: 'btn btn-primary btn-sm', type: 'button', onclick: save }, '保存'), h('button', { class: 'btn btn-ghost btn-sm', type: 'button', onclick: () => draw() }, 'やめる'))));
 }
+/* ---------- 担当を渡す ---------- */
+const HO_STATE = { offered: '返事待ち', accepted: '承諾（開発者の反映待ち）', declined: '拒否', canceled: '取り下げ', done: '反映ずみ' };
+const hoText = (x) => x.fromName + ' → ' + x.toName + '　' + SETS[x.book].label + ' ' + x.a + '〜' + x.b + '（' + (x.b - x.a + 1) + '語）';
+/* 渡す側の端（後ろ＝tail、前＝head）。隣り合わない相手には渡せない */
+const hoSide = (r, q) => !q || q.a === r.b + 1 ? 'tail' : q.b === r.a - 1 ? 'head' : '';
+const setState = async (x, state) => { try { await F.updateDoc(F.doc(db, 'staff_handover', x.id), { state }); draw(); } catch (e) { toast(msgOf(e)); } };
+const hoBtn = (label, cls, fn) => h('button', { class: 'btn btn-sm ' + cls, type: 'button', onclick: fn }, label);
+async function pHand(b) {
+  if (preview || !me) return b.append(empty('プレビュー中は、使えません。'));
+  const card = h('div', { class: 'card stack' }, h('b', { text: '担当を渡す' })); b.append(card);
+  try {
+    const C = F.collection(db, 'staff_handover'), uid = user.uid;
+    const [st, out, inn] = await Promise.all([F.getDocs(F.collection(db, 'staff')), F.getDocs(F.query(C, F.where('from', '==', uid))), F.getDocs(F.query(C, F.where('to', '==', uid)))]);
+    const all = [...out.docs, ...inn.docs].map(d => ({ id: d.id, ...d.data() })).sort((x, y) => secs(y.createdAt) - secs(x.createdAt));
+    const others = st.docs.map(d => ({ id: d.id, ...d.data() })).filter(o => o.id !== uid && o.active && !o.admin && !o.noPay);
+    const po = S.payouts.find(p => p.uid === me.id), price = po && po.assigned && !po.final ? po.amount / po.assigned : 0;
+    const forecast = (n) => price ? '予想金額：' + yen(po.amount) + ' → ' + yen(po.amount + n * price) : '予想金額は、まだ計算できません。';
+    const sets = SET_KEYS.filter(k => rangeOf(me, k));
+    if (sets.length && others.length) {
+      const book = h('select', null, sets.map(k => h('option', { value: k }, SETS[k].label))), to = h('select'), num = h('input', { type: 'number', class: 'sm', min: '1', value: '1' }), info = h('div', { class: 'mini' });
+      const plan = () => {
+        const k = book.value, r = rangeOf(me, k), o = others.find(x => x.id === to.value), n = parseInt(num.value);
+        if (!o) return { err: '番号が隣り合う相手がいないため、この単語帳は渡せません。' };
+        if (!(n >= 1 && n < r.b - r.a + 1)) return { err: '語数は、1以上で、自分の担当より少なくしてください。' };
+        const tail = hoSide(r, rangeOf(o, k)) === 'tail', a = tail ? r.b - n + 1 : r.a, z = a + n - 1;
+        for (let i = a; i <= z; i++) if (S.entries[eid(k, i)]) return { err: a + '〜' + z + '番に、入力ずみの語があるので渡せません。' };
+        if (all.some(x => x.from === uid && x.book === k && (x.state === 'offered' || x.state === 'accepted'))) return { err: 'この単語帳は、前の申し出が終わってから渡せます。' };
+        return { o, k, a, z, n };
+      };
+      const show = () => { const p = plan(); info.textContent = p.err || p.a + '〜' + p.z + '番を渡します。' + forecast(-p.n); };
+      const fill = () => { const r = rangeOf(me, book.value); to.replaceChildren(...others.filter(o => hoSide(r, rangeOf(o, book.value))).map(o => h('option', { value: o.id }, o.name))); show(); };
+      book.onchange = fill; to.onchange = show; num.oninput = show;
+      card.append(h('label', { class: 'mini' }, '単語帳 ', book), h('label', { class: 'mini' }, '相手 ', to), h('label', { class: 'mini' }, '語数 ', num), info,
+        hoBtn('申し出る', 'btn-primary', async () => { const p = plan(); if (p.err) return toast(p.err); try { await F.addDoc(C, { from: uid, fromName: me.name, to: p.o.id, toName: p.o.name, book: p.k, a: p.a, b: p.z, state: 'offered', createdAt: F.serverTimestamp() }); toast('申し出ました'); draw(); } catch (e) { toast(msgOf(e)); } }));
+      fill();
+    }
+    all.slice(0, 20).forEach(x => card.append(h('div', { class: 'row' }, h('div', { text: hoText(x) }), h('div', { class: 'mini', text: HO_STATE[x.state] + '　' + msgTime(secs(x.createdAt)) }),
+      x.state !== 'offered' ? null : x.to === uid
+        ? h('div', null, h('div', { class: 'mini', text: '承諾した場合の' + forecast(x.b - x.a + 1) }), h('div', { class: 'acts' }, hoBtn('承諾', 'btn-primary', () => setState(x, 'accepted')), hoBtn('拒否', 'btn-danger', () => setState(x, 'declined'))))
+        : h('div', { class: 'acts' }, hoBtn('取り下げる', 'btn-ghost', () => setState(x, 'canceled'))))));
+  } catch (e) { card.append(empty(msgOf(e))); }
+}
+/* 開発者：承諾ずみの申し出を、最新の担当と入力を確かめてから反映する */
+async function applyHandover(x) {
+  const ref = (id) => F.doc(db, 'staff', id);
+  const [f, t, en] = await Promise.all([F.getDoc(ref(x.from)), F.getDoc(ref(x.to)), F.getDocs(F.query(F.collection(db, 'staff_entries'), F.where('uid', '==', x.from)))]);
+  const fr = f.data().ranges || {}, tr = t.data().ranges || {}, r = fr[x.book], q = tr[x.book] && tr[x.book].a ? tr[x.book] : null;
+  const tail = r && x.b === r.b && x.a > r.a, head = r && x.a === r.a && x.b < r.b;
+  if (!(tail || head) || (q && !(tail ? q.a === x.b + 1 : q.b === x.a - 1)) || en.docs.some(d => { const e = d.data(); return e.book === x.book && e.n >= x.a && e.n <= x.b; })) return toast('担当か入力が変わったため、反映できません。');
+  const newF = { ...fr, [x.book]: tail ? { a: r.a, b: x.a - 1 } : { a: x.b + 1, b: r.b } };
+  const newT = { ...tr, [x.book]: q ? { a: Math.min(q.a, x.a), b: Math.max(q.b, x.b) } : { a: x.a, b: x.b } };
+  const w = F.writeBatch(db);
+  w.update(ref(x.from), { ranges: newF }); w.update(ref(x.to), { ranges: newT }); w.update(F.doc(db, 'staff_handover', x.id), { state: 'done' });
+  await w.commit();
+  S.staff.forEach(s => { if (s.id === x.from) s.ranges = newF; if (s.id === x.to) s.ranges = newT; });
+  toast('担当を移しました'); draw();
+}
+function hoReview(b) {
+  const box = h('div', { class: 'stack' }); b.append(box);
+  F.getDocs(F.query(F.collection(db, 'staff_handover'), F.where('state', '==', 'accepted'))).then(s => s.docs.forEach(d => {
+    const x = { id: d.id, ...d.data() };
+    box.append(h('div', { class: 'row' }, h('b', { text: '担当の移動：' + hoText(x) }), h('div', { class: 'acts' },
+      hoBtn('反映', 'btn-primary', () => applyHandover(x).catch(e => toast(msgOf(e)))), hoBtn('取り下げる', 'btn-ghost', () => setState(x, 'canceled')))));
+  })).catch(e => box.append(empty(msgOf(e))));
+}
 function pReview(b) {
+  hoReview(b);
   const list = entriesIn(null, null, 'pending').sort((a, z) => a.book.localeCompare(z.book) || a.n - z.n);
   b.append(h('div', { class: 'notice notice-info', text: 'OKを押すと、その内容が自動でアプリ（限定データ）に反映されます。差し戻すと、理由つきでスタッフに戻ります。' }));
   const run = async (arr, state, reason, msg) => { if (state === 'approved') lastOk = arr; try { await decide(arr, state, reason); toast(msg); } catch (e) { toast(msgOf(e) + '（承認は保存済みで、反映だけ失敗した可能性があります。「進捗」の「反映をやり直す」を押してください）'); } draw(); };
