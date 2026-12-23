@@ -497,11 +497,16 @@ let preview = null, realMe = null;   // preview＝開発者が「スタッフの
 const myUid = () => preview ? preview.id : user.uid;
 const noWrite = () => { if (preview) { toast('プレビュー中は、入力や変更はできません'); return true; } return false; };
 const staffName = (uid) => (S.staff.find(s => s.id === uid) || {}).name || '（不明）';
-const rangeOf = (s, book) => { const r = s && s.ranges && s.ranges[book]; return r && r.a >= 1 && r.b >= r.a ? r : null; };
-const wordsOf = (s) => SET_KEYS.reduce((a, k) => { const r = rangeOf(s, k); return a + (r ? r.b - r.a + 1 : 0); }, 0);
+/* 担当の番号＝まとまった範囲（ranges）＋ほかの人から受け取った番号（plus） */
+const rangeOf = (s, book) => { const r = baseOf(s, book), set = new Set((s && s.plus && s.plus[book]) || []); if (r) for (let n = r.a; n <= r.b; n++) set.add(n); const list = [...set].sort((x, y) => x - y); return list.length ? { a: list[0], b: list[list.length - 1], list } : null; };
+const fmtNums = (list) => { const out = []; list.forEach(n => { const l = out[out.length - 1]; if (l && n === l[1] + 1) l[1] = n; else out.push([n, n]); }); return out.map(([x, y]) => x === y ? String(x) : x + '〜' + y).join('、'); };
+/* 番号の集まりを、いちばん長い続き（ranges）と残り（plus）に分ける */
+const splitNums = (list) => { let best = [], run = []; list.forEach(n => { run = run.length && n === run[run.length - 1] + 1 ? [...run, n] : [n]; if (run.length > best.length) best = run; }); return { base: best.length ? { a: best[0], b: best[best.length - 1] } : null, plus: list.filter(n => !best.includes(n)) }; };
+const baseOf = (s, book) => { const r = s && s.ranges && s.ranges[book]; return r && r.a >= 1 && r.b >= r.a ? r : null; };
+const wordsOf = (s) => SET_KEYS.reduce((a, k) => { const r = rangeOf(s, k); return a + (r ? r.list.length : 0); }, 0);
 const secOf = (uid) => S.time.filter(t => t.uid === uid).reduce((a, t) => a + (t.sec || 0), 0);
 const entriesIn = (uid, book, st) => Object.values(S.entries).filter(e => (!uid || e.uid === uid) && (!book || e.book === book) && (!st || e.state === st));
-function inRangeCount(uid, book, st) { const s = S.staff.find(x => x.id === uid), r = rangeOf(s, book); if (!r) return 0; return entriesIn(uid, book, st).filter(e => e.n >= r.a && e.n <= r.b).length; }
+function inRangeCount(uid, book, st) { const s = S.staff.find(x => x.id === uid), r = rangeOf(s, book); if (!r) return 0; return entriesIn(uid, book, st).filter(e => r.list.includes(e.n)).length; }
 
 async function boot() {
   try {
@@ -840,9 +845,9 @@ function pHome(b) {
     h('div', { class: 'card stack' }, h('b', { text: '分配' }), (() => { const po = S.payouts.find(p => p.uid === uid); return po ? h('div', { class: 'kpi' }, h('small', { text: 'これまでの分配の合計' }), h('b', { text: yen(po.amount) })) : h('p', { class: 'small muted', text: 'まだ分配がありません。承認された語数に応じて、毎日、自動で計算されます。' }); })())));
   const mySets = SET_KEYS.filter(k => rangeOf(me, k));
   if (!mySets.length) return b.append(h('div', { class: 'notice notice-info', text: 'まだ担当の範囲が決まっていません。開発者が割り振ると、ここに出ます。' }));
-  b.append(h('div', { class: 'setcards' }, mySets.map(k => { const r = rangeOf(me, k), tot = r.b - r.a + 1, a2 = inRangeCount(uid, k, 'approved'), pe = inRangeCount(uid, k, 'pending'), rj = inRangeCount(uid, k, 'rejected');
+  b.append(h('div', { class: 'setcards' }, mySets.map(k => { const r = rangeOf(me, k), tot = r.list.length, a2 = inRangeCount(uid, k, 'approved'), pe = inRangeCount(uid, k, 'pending'), rj = inRangeCount(uid, k, 'rejected');
     const open = () => { cur.book = k; cur.n = r.a; tab = 'entry'; draw(); window.scrollTo(0, 0); };
-    return h('div', { class: 'setcard tap', role: 'button', tabindex: '0', style: '--c:' + SETS[k].color + ';--t:' + SETS[k].text, onclick: open, onkeydown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(); } } }, h('div', { class: 't' }, h('span', { text: SETS[k].label }), h('span', { class: 'go', 'aria-hidden': 'true', text: '›' })), h('div', { class: 'mini', style: 'margin-top:4px', text: r.a + '〜' + r.b + '番（' + tot + '語）' }),
+    return h('div', { class: 'setcard tap', role: 'button', tabindex: '0', style: '--c:' + SETS[k].color + ';--t:' + SETS[k].text, onclick: open, onkeydown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(); } } }, h('div', { class: 't' }, h('span', { text: SETS[k].label }), h('span', { class: 'go', 'aria-hidden': 'true', text: '›' })), h('div', { class: 'mini', style: 'margin-top:4px', text: fmtNums(r.list) + '番（' + tot + '語）' }),
       barDual(a2, pe, tot), h('div', { class: 'mini', style: 'margin-top:8px', text: '承認済み ' + a2 + '　承認待ち ' + pe + (rj ? '　差し戻し ' + rj : '') + '　入力済み ' + pct(a2 + pe, tot) + '%' })); })));
 }
 /* ---------- 赤字・下線の予測（英文・古文を打っている間に、単語が活用しているか、そのままかを見つける） ---------- */
@@ -1025,12 +1030,12 @@ function pEntry(b) {
   if (!mySets.length) return b.append(empty('担当の範囲が、まだ決まっていません。開発者が割り振ると、入力できるようになります。'));
   if (!cur.book || !mySets.includes(cur.book)) { cur.book = mySets[0]; cur.n = rangeOf(me, cur.book).a; }
   const r = rangeOf(me, cur.book), set = SETS[cur.book], color = set.color;
-  if (cur.n < r.a || cur.n > r.b) cur.n = r.a;
+  if (!r.list.includes(cur.n)) cur.n = r.a;
   const entry = S.entries[eid(cur.book, cur.n)], mine = entry && entry.uid === uid ? entry : null, locked = !!mine && mine.state === 'approved';
   const stOf = (n) => { const e = S.entries[eid(cur.book, n)]; return e && e.uid === uid ? e.state : ''; };
-  const nextEmpty = (from) => { for (let n = from; n <= r.b; n++) if (!stOf(n) || stOf(n) === 'rejected') return n; for (let n = r.a; n < from; n++) if (!stOf(n) || stOf(n) === 'rejected') return n; return null; };
-  const go = (n) => { cur.n = Math.max(r.a, Math.min(r.b, n)); draw(); };
-  const chips = h('div', { class: 'setchips' }, mySets.map(k => h('button', { type: 'button', 'aria-pressed': String(k === cur.book), style: '--c:' + SETS[k].color + ';--t:' + SETS[k].text, onclick: () => { cur.book = k; cur.n = rangeOf(me, k).a; const nx = (() => { const rr = rangeOf(me, k); for (let n = rr.a; n <= rr.b; n++) { const e = S.entries[eid(k, n)]; if (!e || e.uid !== uid || e.state === 'rejected') return n; } return null; })(); if (nx) cur.n = nx; draw(); } }, SETS[k].label.replace('（例文）', ''))));
+  const nextEmpty = (from) => { const free = (n) => !stOf(n) || stOf(n) === 'rejected'; return r.list.find(n => n >= from && free(n)) || r.list.find(free) || null; };
+  const go = (n) => { const back = n < cur.n; cur.n = r.list.includes(n) ? n : back ? ([...r.list].reverse().find(x => x < n) || r.a) : (r.list.find(x => x > n) || r.b); draw(); };
+  const chips = h('div', { class: 'setchips' }, mySets.map(k => h('button', { type: 'button', 'aria-pressed': String(k === cur.book), style: '--c:' + SETS[k].color + ';--t:' + SETS[k].text, onclick: () => { cur.book = k; cur.n = rangeOf(me, k).a; const nx = (() => { const rr = rangeOf(me, k); for (const n of rr.list) { const e = S.entries[eid(k, n)]; if (!e || e.uid !== uid || e.state === 'rejected') return n; } return null; })(); if (nx) cur.n = nx; draw(); } }, SETS[k].label.replace('（例文）', ''))));
   const numIn = h('input', { type: 'number', class: 'sm', style: 'width:100px', min: String(r.a), max: String(r.b), value: String(cur.n), inputmode: 'numeric', 'aria-label': '番号', onchange: (e) => go(parseInt(e.target.value) || r.a) });
   const w = set.vocab ? (V[cur.book] || []).find(x => x.n === cur.n) : null;
   const err = h('div', { class: 'notice notice-err', hidden: true, role: 'alert' }), fail = (t) => { err.hidden = false; err.textContent = t; };
@@ -1051,7 +1056,7 @@ function pEntry(b) {
   if (cur.book === 'T1900' || cur.book === 'T1200') {
     const full = inp(mine ? fullOf(mine, w && w.w) : '', 'The scientist explored the subject of clean energy in his research.', 200, true);
     const a = inp(mine ? mine.a || '' : '', '英文の中の、赤字にする語（活用した形のままでOK）', 60, true), t = inp(mine ? mine.t || '' : '', 'その科学者は彼の研究においてクリーンエネルギーのテーマを探究した。'), hl = inp(mine ? mine.hl || '' : '', '訳の中の、赤字にする部分（例：探究した）', 60);
-    const paint = () => { previewBox.replaceChildren(pvTabs('fc', ['表（単語）', '裏（意味と例文）'], paint), appFlash({ n: cur.n, total: r.b - r.a + 1, w, blocks: [{ s: full.value, a: a.value, t: t.value, hl: hl.value }] })); };
+    const paint = () => { previewBox.replaceChildren(pvTabs('fc', ['表（単語）', '裏（意味と例文）'], paint), appFlash({ n: cur.n, total: r.list.length, w, blocks: [{ s: full.value, a: a.value, t: t.value, hl: hl.value }] })); };
     const info = h('div', { class: 'mini predinfo' }), info2 = h('div', { class: 'mini predinfo' });
     const refresh = () => { const pr = w ? predictEn(w.w, full.value) : null; setAuto(a, pr && pr.text); setAuto(hl, w ? predictHl(w.m, t.value, 0) : '');
       info.textContent = !full.value.trim() ? '英文を打つと、「' + (w ? w.w : '単語') + '」が活用しているか、そのままかを見つけて、赤字を自動で入れます。' : pr ? '予測：「' + pr.text + '」　' + (pr.exact ? 'そのままの形です。' : '活用した形です。') + '違うときは、下の欄で直してください。' : '「' + (w ? w.w : '単語') + '」が英文の中に見つかりません。下の欄に、手で入れてください。';
@@ -1136,7 +1141,7 @@ function pEntry(b) {
   } else {   // 古文単語：1語に、意味ごとの例文を最大3つ
     const blocks = []; nbFn = () => blocks.length; let init = mine ? [{ m: mine.m || 0, s: mine.s, a: mine.a, t: mine.t, hl: mine.hl, src: mine.src }].concat(mine.more || []) : [{}];
     if (draft && draft.nb > init.length) init = init.concat(Array(Math.min(3, draft.nb) - init.length).fill({}));
-    const paintAll = () => { previewBox.replaceChildren(pvTabs('fc', ['表（単語）', '裏（意味と例文）'], paintAll), appFlash({ n: cur.n, total: r.b - r.a + 1, w, blocks: blocks.map(bk => ({ s: bk.s.value, a: bk.a.value, t: bk.t.value, hl: bk.hl.value, src: bk.src.value, m: parseInt(bk.m.value) || 0 })) })); };
+    const paintAll = () => { previewBox.replaceChildren(pvTabs('fc', ['表（単語）', '裏（意味と例文）'], paintAll), appFlash({ n: cur.n, total: r.list.length, w, blocks: blocks.map(bk => ({ s: bk.s.value, a: bk.a.value, t: bk.t.value, hl: bk.hl.value, src: bk.src.value, m: parseInt(bk.m.value) || 0 })) })); };
     const addBlock = (d, host) => {
       const bk = { m: h('select', { disabled: locked }, [['0', '意味の番号なし']].concat(['❶','❷','❸','❹','❺','❻','❼','❽','❾'].map((c, i) => [String(i + 1), c])).map(([v, l]) => h('option', { value: v, text: l }))), s: inp(d.s, '例：薬も食はず。やがて起きもあがらで、病み臥せり。'), a: inp(d.a, '下線を引く語（古文の中の形のまま）', 60), t: inp(d.t, '現代語訳：薬も食べず、そのまま起き上がらないで、病床に臥している。', 200), hl: inp(d.hl, '訳の赤字部分（例：そのまま）', 60), src: inp(d.src, '出典（例：竹取物語・かぐや姫の昇天）', 60) };
       bk.m.value = String(d.m || 0); fields.push(bk.m); Object.values(bk).forEach(x => x.addEventListener('input', paintAll)); blocks.push(bk);
@@ -1186,14 +1191,14 @@ function pEntry(b) {
   baseSnap = snap(); watch();
   let restored = false; if (draft && draft.v && draft.v.length === fields.length && !locked) { fields.forEach((f, i) => { f.value = draft.v[i]; }); fields.forEach(f => f.dispatchEvent(new Event('input'))); restored = true; }
   syncBtn();
-  const grid = h('div', { class: 'ngrid', style: '--c:' + color }); for (let n = r.a; n <= r.b; n++) grid.append(h('button', { type: 'button', class: stOf(n) + (n === cur.n ? ' cur' : ''), onclick: () => go(n), 'aria-label': n + '番', text: String(n) }));
-  const tot = r.b - r.a + 1, a2 = inRangeCount(uid, cur.book, 'approved'), pe = inRangeCount(uid, cur.book, 'pending');
+  const grid = h('div', { class: 'ngrid', style: '--c:' + color }); for (const n of r.list) grid.append(h('button', { type: 'button', class: stOf(n) + (n === cur.n ? ' cur' : ''), onclick: () => go(n), 'aria-label': n + '番', text: String(n) }));
+  const tot = r.list.length, a2 = inRangeCount(uid, cur.book, 'approved'), pe = inRangeCount(uid, cur.book, 'pending');
   b.append(liveBadge(), chips,
     h('div', { class: 'cols entrycols' },
       h('div', { class: 'card numcol' }, h('b', { text: '番号の一覧' }), barDual(a2, pe, tot), h('p', { class: 'mini legend', text: '灰＝未入力　黄＝承認待ち　緑＝承認済み　赤＝差し戻し' }), grid),
       h('div', { class: 'stack' },
         h('div', { class: 'card stack', style: 'border-top:5px solid ' + color },
-          h('div', { style: 'display:flex;gap:8px;flex-wrap:wrap;align-items:center' }, h('button', { class: 'btn btn-ghost btn-sm prevtoggle', type: 'button', style: 'margin-left:auto;order:8', onclick: (ev) => { prevOn = !prevOn; document.body.classList.toggle('showprev', prevOn); ev.currentTarget.textContent = prevOn ? '実際の画面を閉じる' : '実際の画面を見る'; } }, prevOn ? '実際の画面を閉じる' : '実際の画面を見る'), h('button', { class: 'btn btn-ghost btn-sm', type: 'button', style: 'order:9', onclick: () => { if (document.fullscreenElement) document.exitFullscreen(); else if (document.documentElement.requestFullscreen) document.documentElement.requestFullscreen().catch(() => toast('このブラウザでは、全画面表示にできません')); } }, '全画面表示'), h('button', { class: 'btn btn-ghost btn-sm', type: 'button', onclick: () => go(cur.n - 1) }, '← 前'), numIn, h('span', { class: 'mini', text: '/ ' + r.a + '〜' + r.b }), h('button', { class: 'btn btn-ghost btn-sm', type: 'button', onclick: () => go(cur.n + 1) }, '次 →'), h('button', { class: 'btn btn-ghost btn-sm', type: 'button', onclick: () => { const nx = nextEmpty(cur.n + 1); nx ? go(nx) : toast('未入力の番号は、ありません'); } }, '次の未入力へ')),
+          h('div', { style: 'display:flex;gap:8px;flex-wrap:wrap;align-items:center' }, h('button', { class: 'btn btn-ghost btn-sm prevtoggle', type: 'button', style: 'margin-left:auto;order:8', onclick: (ev) => { prevOn = !prevOn; document.body.classList.toggle('showprev', prevOn); ev.currentTarget.textContent = prevOn ? '実際の画面を閉じる' : '実際の画面を見る'; } }, prevOn ? '実際の画面を閉じる' : '実際の画面を見る'), h('button', { class: 'btn btn-ghost btn-sm', type: 'button', style: 'order:9', onclick: () => { if (document.fullscreenElement) document.exitFullscreen(); else if (document.documentElement.requestFullscreen) document.documentElement.requestFullscreen().catch(() => toast('このブラウザでは、全画面表示にできません')); } }, '全画面表示'), h('button', { class: 'btn btn-ghost btn-sm', type: 'button', onclick: () => go(cur.n - 1) }, '← 前'), numIn, h('span', { class: 'mini', text: '/ ' + fmtNums(r.list) }), h('button', { class: 'btn btn-ghost btn-sm', type: 'button', onclick: () => go(cur.n + 1) }, '次 →'), h('button', { class: 'btn btn-ghost btn-sm', type: 'button', onclick: () => { const nx = nextEmpty(cur.n + 1); nx ? go(nx) : toast('未入力の番号は、ありません'); } }, '次の未入力へ')),
           mine ? h('div', { style: 'display:flex;gap:8px;align-items:center;flex-wrap:wrap' }, chip(mine.state), mine.state === 'rejected' && mine.reason ? h('span', { class: 'mini', style: 'color:var(--err);font-weight:700', text: '差し戻しの理由：' + mine.reason }) : null, locked ? h('span', { class: 'mini', text: '承認済みのため、直せません' }) : null) : null,
           set.vocab ? h('div', { class: 'notice notice-info', style: 'font-size:15px', text: w ? ('No.' + w.n + '　' + w.w + '　／　' + w.m) : (V[cur.book] ? 'この番号の単語は見つかりません' : '（単語帳を読み込めないため、単語は表示されません）') }) : null,
           h('b', { style: 'font-size:17px', text: set.label.replace('（例文）', '') + '　' + cur.n + '番' }),
@@ -1329,9 +1334,7 @@ function editEntry(e, row) {
 }
 /* ---------- 担当を渡す ---------- */
 const HO_STATE = { offered: '返事待ち', accepted: '承諾（開発者の反映待ち）', declined: '拒否', canceled: '取り下げ', done: '反映ずみ' };
-const hoText = (x) => x.fromName + ' → ' + x.toName + '　' + SETS[x.book].label + ' ' + x.a + '〜' + x.b + '（' + (x.b - x.a + 1) + '語）';
-/* 渡す側の端（後ろ＝tail、前＝head）。隣り合わない相手には渡せない */
-const hoSide = (r, q) => !q || q.a === r.b + 1 ? 'tail' : q.b === r.a - 1 ? 'head' : '';
+const hoText = (x) => x.fromName + ' → ' + x.toName + '　' + SETS[x.book].label + ' ' + (x.nums ? fmtNums(x.nums) : x.a + '〜' + x.b) + '（' + (x.nums ? x.nums.length : x.b - x.a + 1) + '語）';
 const setState = async (x, state) => { try { await F.updateDoc(F.doc(db, 'staff_handover', x.id), { state }); draw(); } catch (e) { toast(msgOf(e)); } };
 const hoBtn = (label, cls, fn) => h('button', { class: 'btn btn-sm ' + cls, type: 'button', onclick: fn }, label);
 async function pHand(b) {
@@ -1349,23 +1352,23 @@ async function pHand(b) {
       const book = h('select', null, sets.map(k => h('option', { value: k }, SETS[k].label))), to = h('select'), num = h('input', { type: 'number', class: 'sm', min: '1', value: '1' }), info = h('div', { class: 'mini' });
       const plan = () => {
         const k = book.value, r = rangeOf(me, k), o = others.find(x => x.id === to.value), n = parseInt(num.value);
-        if (!o) return { err: '番号が隣り合う相手がいないため、この単語帳は渡せません。' };
-        if (!(n >= 1 && n < r.b - r.a + 1)) return { err: '語数は、1以上で、自分の担当より少なくしてください。' };
-        const tail = hoSide(r, rangeOf(o, k)) === 'tail', a = tail ? r.b - n + 1 : r.a, z = a + n - 1;
-        for (let i = a; i <= z; i++) if (S.entries[eid(k, i)]) return { err: a + '〜' + z + '番に、入力ずみの語があるので渡せません。' };
+        if (!o) return { err: '相手を選んでください。' };
+        const free = r.list.filter(i => !S.entries[eid(k, i)]);
+        if (!(n >= 1 && n <= free.length && n < r.list.length)) return { err: '語数は、未入力の語の数までで、自分の担当より少なくしてください。' };
+        const nums = free.slice(-n), a = nums[0], z = nums[nums.length - 1];
         if (all.some(x => x.from === uid && x.book === k && (x.state === 'offered' || x.state === 'accepted'))) return { err: 'この単語帳は、前の申し出が終わってから渡せます。' };
-        return { o, k, a, z, n };
+        return { o, k, a, z, n, nums };
       };
-      const show = () => { const p = plan(); info.textContent = p.err || p.a + '〜' + p.z + '番を渡します。' + forecast(-p.n); };
-      const fill = () => { const r = rangeOf(me, book.value); to.replaceChildren(...others.filter(o => hoSide(r, rangeOf(o, book.value))).map(o => h('option', { value: o.id }, o.name))); show(); };
+      const show = () => { const p = plan(); info.textContent = p.err || fmtNums(p.nums) + '番を渡します。' + forecast(-p.n); };
+      const fill = () => { to.replaceChildren(...others.map(o => h('option', { value: o.id }, o.name))); show(); };
       book.onchange = fill; to.onchange = show; num.oninput = show;
       card.append(h('label', { class: 'mini' }, '単語帳 ', book), h('label', { class: 'mini' }, '相手 ', to), h('label', { class: 'mini' }, '語数 ', num), info,
-        hoBtn('申し出る', 'btn-primary', async () => { const p = plan(); if (p.err) return toast(p.err); try { await F.addDoc(C, { from: uid, fromName: me.name, to: p.o.id, toName: p.o.name, book: p.k, a: p.a, b: p.z, state: 'offered', createdAt: F.serverTimestamp() }); toast('申し出ました'); draw(); } catch (e) { toast(msgOf(e)); } }));
+        hoBtn('申し出る', 'btn-primary', async () => { const p = plan(); if (p.err) return toast(p.err); try { await F.addDoc(C, { from: uid, fromName: me.name, to: p.o.id, toName: p.o.name, book: p.k, a: p.a, b: p.z, nums: p.nums, state: 'offered', createdAt: F.serverTimestamp() }); toast('申し出ました'); draw(); } catch (e) { toast(msgOf(e)); } }));
       fill();
     }
     all.slice(0, 20).forEach(x => card.append(h('div', { class: 'row' }, h('div', { text: hoText(x) }), h('div', { class: 'mini', text: HO_STATE[x.state] + '　' + msgTime(secs(x.createdAt)) }),
       x.state !== 'offered' ? null : x.to === uid
-        ? h('div', null, h('div', { class: 'mini', text: '承諾した場合の' + forecast(x.b - x.a + 1) }), h('div', { class: 'acts' }, hoBtn('承諾', 'btn-primary', () => setState(x, 'accepted')), hoBtn('拒否', 'btn-danger', () => setState(x, 'declined'))))
+        ? h('div', null, h('div', { class: 'mini', text: '承諾した場合の' + forecast(x.nums ? x.nums.length : x.b - x.a + 1) }), h('div', { class: 'acts' }, hoBtn('承諾', 'btn-primary', () => setState(x, 'accepted')), hoBtn('拒否', 'btn-danger', () => setState(x, 'declined'))))
         : h('div', { class: 'acts' }, hoBtn('取り下げる', 'btn-ghost', () => setState(x, 'canceled'))))));
   } catch (e) { card.append(empty(msgOf(e))); }
 }
@@ -1373,15 +1376,14 @@ async function pHand(b) {
 async function applyHandover(x) {
   const ref = (id) => F.doc(db, 'staff', id);
   const [f, t, en] = await Promise.all([F.getDoc(ref(x.from)), F.getDoc(ref(x.to)), F.getDocs(F.query(F.collection(db, 'staff_entries'), F.where('uid', '==', x.from)))]);
-  const fr = f.data().ranges || {}, tr = t.data().ranges || {}, r = fr[x.book], q = tr[x.book] && tr[x.book].a ? tr[x.book] : null;
-  const tail = r && x.b === r.b && x.a > r.a, head = r && x.a === r.a && x.b < r.b;
-  if (!(tail || head) || (q && !(tail ? q.a === x.b + 1 : q.b === x.a - 1)) || en.docs.some(d => { const e = d.data(); return e.book === x.book && e.n >= x.a && e.n <= x.b; })) return toast('担当か入力が変わったため、反映できません。');
-  const newF = { ...fr, [x.book]: tail ? { a: r.a, b: x.a - 1 } : { a: x.b + 1, b: r.b } };
-  const newT = { ...tr, [x.book]: q ? { a: Math.min(q.a, x.a), b: Math.max(q.b, x.b) } : { a: x.a, b: x.b } };
+  const fd = f.data(), td = t.data(), nums = x.nums || Array.from({ length: x.b - x.a + 1 }, (_, i) => x.a + i), have = (rangeOf(fd, x.book) || { list: [] }).list;
+  if (!nums.every(n => have.includes(n)) || en.docs.some(d => { const e = d.data(); return e.book === x.book && nums.includes(e.n); })) return toast('担当か入力が変わったため、反映できません。');
+  const build = (d, list) => { const { base, plus } = splitNums(list), ranges = { ...(d.ranges || {}) }; if (base) ranges[x.book] = base; else delete ranges[x.book]; return { ranges, plus: { ...(d.plus || {}), [x.book]: plus } }; };
+  const newF = build(fd, have.filter(n => !nums.includes(n))), newT = build(td, [...new Set([...((rangeOf(td, x.book) || { list: [] }).list), ...nums])].sort((a, z) => a - z));
   const w = F.writeBatch(db);
-  w.update(ref(x.from), { ranges: newF }); w.update(ref(x.to), { ranges: newT }); w.update(F.doc(db, 'staff_handover', x.id), { state: 'done' });
+  w.update(ref(x.from), newF); w.update(ref(x.to), newT); w.update(F.doc(db, 'staff_handover', x.id), { state: 'done' });
   await w.commit();
-  S.staff.forEach(s => { if (s.id === x.from) s.ranges = newF; if (s.id === x.to) s.ranges = newT; });
+  S.staff.forEach(s => { if (s.id === x.from) Object.assign(s, newF); if (s.id === x.to) Object.assign(s, newT); });
   toast('担当を移しました'); draw();
 }
 function hoReview(b) {
@@ -1416,13 +1418,13 @@ function pPeople(b) {
     h('div', null, h('button', { class: 'btn btn-primary btn-sm', type: 'button', onclick: async () => { try { const nm = (user.displayName || (user.email || '').split('@')[0] || '管理者').slice(0, 40); await F.setDoc(F.doc(db, 'staff', user.uid), { name: nm, active: true, admin: true, noPay: true, ranges: {}, updatedAt: F.serverTimestamp() }); toast('管理者として加えました。下で担当を割り振ってください'); await resolve(); } catch (e) { toast(msgOf(e)); } } }, '自分を担当者に加える（分配なし）'))));
   if (!S.staff.length) return b.append(empty('任命されたスタッフは、まだいません。'));
   S.staff.forEach(s => {
-    const ins = {}; SET_KEYS.forEach(k => { const r = rangeOf(s, k); ins[k] = [h('input', { type: 'number', class: 'sm', style: 'width:84px', min: '1', max: String(SETS[k].total), value: r ? String(r.a) : '', placeholder: '最初', inputmode: 'numeric', 'aria-label': SETS[k].label + 'の最初' }), h('input', { type: 'number', class: 'sm', style: 'width:84px', min: '1', max: String(SETS[k].total), value: r ? String(r.b) : '', placeholder: '最後', inputmode: 'numeric', 'aria-label': SETS[k].label + 'の最後' })]; });
+    const ins = {}; SET_KEYS.forEach(k => { const r = baseOf(s, k); ins[k] = [h('input', { type: 'number', class: 'sm', style: 'width:84px', min: '1', max: String(SETS[k].total), value: r ? String(r.a) : '', placeholder: '最初', inputmode: 'numeric', 'aria-label': SETS[k].label + 'の最初' }), h('input', { type: 'number', class: 'sm', style: 'width:84px', min: '1', max: String(SETS[k].total), value: r ? String(r.b) : '', placeholder: '最後', inputmode: 'numeric', 'aria-label': SETS[k].label + 'の最後' })]; });
     const save = async () => {
       const ranges = {};
       for (const k of SET_KEYS) { const a = parseInt(ins[k][0].value), z = parseInt(ins[k][1].value); if (!a && !z) continue; if (!(a >= 1 && z >= a && z <= SETS[k].total)) return toast(SETS[k].label + 'の範囲が正しくありません（1〜' + SETS[k].total + '、最初≦最後）'); ranges[k] = { a, b: z }; }
-      const clash = []; S.staff.filter(o => o.id !== s.id).forEach(o => Object.keys(ranges).forEach(k => { const r = rangeOf(o, k); if (r && !(ranges[k].b < r.a || ranges[k].a > r.b)) clash.push(o.name + 'さんの' + SETS[k].label); }));
+      const clash = []; S.staff.filter(o => o.id !== s.id).forEach(o => Object.keys(ranges).forEach(k => { const r = rangeOf(o, k); if (r && r.list.some(n => n >= ranges[k].a && n <= ranges[k].b)) clash.push(o.name + 'さんの' + SETS[k].label); }));
       if (clash.length && !confirm('他の人の担当と重なっています：' + clash.join('、') + '\nこのまま保存します。')) return;
-      try { await F.updateDoc(F.doc(db, 'staff', s.id), { ranges, updatedAt: F.serverTimestamp() }); s.ranges = ranges; if (realMe && realMe.id === s.id) realMe.ranges = ranges; if (me && me.id === s.id) me.ranges = ranges; toast('担当を保存しました'); draw(); } catch (e) { toast(msgOf(e)); }
+      try { if (Object.values(s.plus || {}).some(x => x.length) && !confirm('受け取った番号は消えて、入力した範囲だけになります。保存しますか？')) return; await F.updateDoc(F.doc(db, 'staff', s.id), { ranges, plus: {}, updatedAt: F.serverTimestamp() }); s.plus = {}; if (me && me.id === s.id) me.plus = {}; if (realMe && realMe.id === s.id) realMe.plus = {}; s.ranges = ranges; if (realMe && realMe.id === s.id) realMe.ranges = ranges; if (me && me.id === s.id) me.ranges = ranges; toast('担当を保存しました'); draw(); } catch (e) { toast(msgOf(e)); }
     };
     b.append(h('div', { class: 'row' }, h('div', { class: 'r1' }, h('span', { class: 'nm', text: s.name + (s.admin ? '（管理者）' : '') }), h('span', { class: 'st ' + (s.active ? 'st-approved' : 'st-todo'), text: s.active ? '任命中' : '解任済み' }), s.noPay ? h('span', { class: 'mini', text: '分配なし（0円）' }) : null),
       h('div', { class: 'mini', text: '担当の語数：' + wordsOf(s) + '語　／　合計の入力時間：' + hms(secOf(s.id)) }),
@@ -1464,7 +1466,7 @@ function pProgress(b) {
     const ws = wordsOf(s), ap = SET_KEYS.reduce((a, k) => a + inRangeCount(s.id, k, 'approved'), 0), pe = SET_KEYS.reduce((a, k) => a + inRangeCount(s.id, k, 'pending'), 0), rj = SET_KEYS.reduce((a, k) => a + inRangeCount(s.id, k, 'rejected'), 0);
     b.append(h('div', { class: 'row' }, h('div', { class: 'r1' }, h('span', { class: 'nm', text: s.name }), h('span', { class: 'mini', text: s.active ? '' : '解任済み' })),
       h('div', { class: 'mini', text: '担当 ' + ws + '語　／　承認済み ' + ap + '（' + pct(ap, ws) + '%）・承認待ち ' + pe + (rj ? '・差し戻し ' + rj : '') + '　／　入力時間 ' + hms(secOf(s.id)) }), barDual(ap, pe, ws),
-      SET_KEYS.filter(k => rangeOf(s, k)).map(k => { const r = rangeOf(s, k), t = r.b - r.a + 1, a2 = inRangeCount(s.id, k, 'approved'), p2 = inRangeCount(s.id, k, 'pending'); return h('div', { class: 'mini', text: '・' + SETS[k].label + ' ' + r.a + '〜' + r.b + '番：承認済み ' + a2 + ' ／ ' + t + (p2 ? '（承認待ち ' + p2 + '）' : '') }); })));
+      SET_KEYS.filter(k => rangeOf(s, k)).map(k => { const r = rangeOf(s, k), t = r.list.length, a2 = inRangeCount(s.id, k, 'approved'), p2 = inRangeCount(s.id, k, 'pending'); return h('div', { class: 'mini', text: '・' + SETS[k].label + ' ' + fmtNums(r.list) + '番：承認済み ' + a2 + ' ／ ' + t + (p2 ? '（承認待ち ' + p2 + '）' : '') }); })));
   });
   if (!S.staff.length) b.append(empty('スタッフが、まだいません。'));
 }
