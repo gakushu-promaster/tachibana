@@ -1219,6 +1219,45 @@ function pPay(b) {
   b.append(card);
 }
 
+
+/* ---------- 開発者：確認して反映 ---------- */
+const BOOK_KEYS = ['T1900', 'T1200', 'KOBUN'];
+function liveSize(o) { const j = JSON.stringify(o); if (j.length > 950000) throw new Error('データが大きすぎます（約1MBが上限）'); return j; }
+/* 承認済みの内容を、アプリが読む「限定データ」へ書き出す（承認と同時に自動で行う） */
+async function syncLive(books) {
+  const bt = F.writeBatch(db); const all = Object.values(S.entries).filter(e => e.state === 'approved');
+  [...new Set(books)].forEach(book => {
+    if (BOOK_KEYS.includes(book)) { const o = {}; all.filter(e => e.book === book).forEach(e => { const x = { s: e.s, t: e.t || '' }; ['a', 'hl', 'src'].forEach(k => { if (e[k]) x[k] = e[k]; }); if (e.m) x.m = e.m; if (e.more && e.more.length) x.more = e.more; o[e.n] = x; }); bt.set(F.doc(db, 'protected_vocab', 'ex_' + book), { json: liveSize(o), count: Object.keys(o).length, updatedAt: F.serverTimestamp() }); }
+    else if (book === 'SCR') { for (let c = 0; c < 3; c++) { const lo = c * 500 + 1, hi = lo + 499; const arr = all.filter(e => e.book === 'SCR' && kindOf(e) === 'order' && e.n >= lo && e.n <= hi).sort((a, z) => a.n - z.n).map(e => ({ n: e.n, s: e.s, t: e.t || '', x: e.extra || '' })); bt.set(F.doc(db, 'protected_vocab', 'sc_' + (c + 1)), { json: liveSize(arr), count: arr.length, updatedAt: F.serverTimestamp() }); } }
+  });
+  await bt.commit();
+  if (books.includes('SCR')) { try { const b2 = F.writeBatch(db); for (let c = 0; c < 3; c++) { const lo = c * 500 + 1, hi = lo + 499, arr = all.filter(e => e.book === 'SCR' && e.n >= lo && e.n <= hi).sort((x, z) => x.n - z.n).map(scrOut); b2.set(F.doc(db, 'protected_vocab', 'scx_' + (c + 1)), { json: liveSize(arr), count: arr.length, updatedAt: F.serverTimestamp() }); } await b2.commit(); } catch (e) { console.warn('scx sync failed', e); toast('アプリ用データ（scx）の書き出しに失敗しました。Firestoreのルールを確認してください'); } }
+}
+async function decide(list, state, reason) {
+  for (const e of list) { await F.updateDoc(F.doc(db, 'staff_entries', e.id), { state, reason: reason || '', updatedAt: F.serverTimestamp() }); e.state = state; e.reason = reason || ''; }
+  if (state === 'approved') await syncLive(list.map(e => e.book));
+}
+/* 開発者：反映の取り消し（承認を外して、アプリのデータを書き出し直す） */
+let lastOk = [];
+async function unapprove(list, state, reason) {
+  try { await decide(list, state, reason); await syncLive(list.map(e => e.book)); toast(state === 'rejected' ? '反映を取り消して、差し戻しました' : '反映を取り消して、承認待ちに戻しました'); }
+  catch (e) { toast(msgOf(e) + (list.some(x => x.state !== 'approved') ? '（アプリに残っている場合は、「進捗」の「反映をやり直す」を押してください）' : '')); }
+  draw();
+}
+function undoButtons(e) {
+  return h('div', { style: 'display:flex;gap:6px;white-space:nowrap' },
+    h('button', { class: 'btn btn-ghost btn-sm', type: 'button', onclick: () => { if (confirm(entryTitle(e) + ' の反映を取り消して、承認待ちに戻します。アプリからも消えます。')) unapprove([e], 'pending', ''); } }, '承認待ちに戻す'),
+    h('button', { class: 'btn btn-danger btn-sm', type: 'button', onclick: () => { const r = prompt(entryTitle(e) + ' の反映を取り消して、差し戻します。理由（スタッフに表示されます）', ''); if (r !== null) unapprove([e], 'rejected', r.trim().slice(0, 200)); } }, '差し戻す'));
+}
+const entryTitle = (e) => SETS[e.book].label + ' ' + e.n + '番' + (SETS[e.book].vocab && (V[e.book] || []).find(x => x.n === e.n) ? '（' + (V[e.book] || []).find(x => x.n === e.n).w + '）' : '');
+function entryCards(e) {
+  const wd = (V[e.book] || []).find(x => x.n === e.n), c = SETS[e.book].color;
+  if (e.book === 'SCR') return scrView(e, c);
+  return [bookCard(c, { full: fullOf(e, wd && wd.w), a: e.a, t: e.t, hl: e.hl, src: e.src, m: e.m }), ...(e.more || []).map(x => bookCard(c, { full: x.s, a: x.a, t: x.t, hl: x.hl, src: x.src, m: x.m }))];
+}
+
+/* 開発者：承認済みのデータを表で見る／スプレッドシート用のファイルにする */
+let dataBook = 'T1900', dataQ = '';
 const fmtD = (ts) => { const t = ts && ts.seconds ? new Date(ts.seconds * 1000) : null; return t ? t.getFullYear() + '/' + pad(t.getMonth() + 1) + '/' + pad(t.getDate()) : ''; };
 function dataTable(book) {
   const M = ['', '❶', '❷', '❸', '❹', '❺', '❻', '❼', '❽', '❾'], list = entriesIn(null, book, 'approved').sort((a, z) => a.n - z.n), wd = (n) => (V[book] || []).find(x => x.n === n) || {};
