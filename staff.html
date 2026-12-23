@@ -1456,21 +1456,46 @@ function hoReview(b) {
       hoBtn('反映', 'btn-primary', () => applyHandover(x).catch(e => toast(msgOf(e)))), hoBtn('取り下げる', 'btn-ghost', () => setState(x, 'canceled')))));
   })).catch(e => box.append(empty(msgOf(e))));
 }
+/* 承認画面：人の絞り込み、選択、気になる点の表示 */
+let revWho = ''; const revSel = new Set();
+function warnsOf(e) {
+  const w = [], vocab = e.book === 'T1900' || e.book === 'T1200';
+  if (e.book !== 'SCR' && !String(e.t || '').trim()) w.push('訳がありません');
+  if (vocab && !String(e.s || '').includes('____')) w.push('____ がありません');
+  if (vocab && e.a && String(e.s || '').toLowerCase().split(/[^a-z'-]+/).includes(String(e.a).toLowerCase())) w.push('答えが例文に残っています');
+  if (e.hl && e.t && !String(e.t).includes(e.hl)) w.push('強調する語が訳にありません');
+  if (e.s && Object.values(S.entries).some(x => x.id !== e.id && x.book === e.book && x.s === e.s)) w.push('同じ例文がほかにあります');
+  return w;
+}
 function pReview(b) {
   hoReview(b);
-  const list = entriesIn(null, null, 'pending').sort((a, z) => a.book.localeCompare(z.book) || a.n - z.n);
+  const all = entriesIn(null, null, 'pending').sort((a, z) => a.book.localeCompare(z.book) || a.n - z.n);
+  if (!all.some(e => e.uid === revWho)) revWho = '';
+  const list = all.filter(e => !revWho || e.uid === revWho), shown = list.slice(0, 100), ok = shown.filter(e => !warnsOf(e).length), sel = () => shown.filter(e => revSel.has(e.id));
   b.append(h('div', { class: 'notice notice-info', text: 'OKを押すと、その内容が自動でアプリ（限定データ）に反映されます。差し戻すと、理由つきでスタッフに戻ります。' }));
   const run = async (arr, state, reason, msg) => { if (state === 'approved') lastOk = arr; try { await decide(arr, state, reason); toast(msg); } catch (e) { toast(msgOf(e) + '（承認は保存済みで、反映だけ失敗した可能性があります。「進捗」の「反映をやり直す」を押してください）'); } draw(); };
   const undo = lastOk.filter(e => e.state === 'approved' && S.entries[e.id] === e);
   if (undo.length) b.append(h('div', { class: 'notice notice-warn', style: 'display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap' }, h('span', { text: '直前に反映：' + (undo.length === 1 ? entryTitle(undo[0]) : undo.length + ' 件') }),
     h('button', { class: 'btn btn-ghost btn-sm', type: 'button', onclick: () => { if (confirm(undo.length + ' 件の反映を取り消して、承認待ちに戻します。')) { lastOk = []; unapprove(undo, 'pending', ''); } } }, '取り消す')));
   if (!list.length) return b.append(empty('確認待ちの入力は、ありません。'));
-  b.append(h('div', { style: 'display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap' }, h('b', { text: '確認待ち ' + list.length + ' 件' }), h('button', { class: 'btn btn-primary btn-sm', type: 'button', onclick: () => { if (confirm(list.length + ' 件を、まとめてOKにして、アプリに反映します。')) run(list, 'approved', '', 'OKにして、アプリに反映しました'); } }, '表示中をすべてOK')));
-  list.slice(0, 100).forEach(e => b.append(h('div', { class: 'row' }, h('div', { class: 'r1' }, h('span', { class: 'nm', text: entryTitle(e) }), h('span', { class: 'mini', text: staffName(e.uid) })),
+  const who = [...new Set(all.map(e => e.uid))];
+  const chip = (id, label) => h('button', { class: 'btn btn-sm ' + (revWho === id ? 'btn-primary' : 'btn-ghost'), type: 'button', onclick: () => { revWho = id; revSel.clear(); draw(); } }, label);
+  b.append(h('div', { class: 'acts', style: 'flex-wrap:wrap' }, chip('', 'すべて ' + all.length), who.map(id => chip(id, staffName(id) + ' ' + all.filter(e => e.uid === id).length))));
+  const bulk = (arr, label) => { if (!arr.length) return toast('対象がありません。'); if (confirm(label + ' ' + arr.length + ' 件をOKにして、アプリに反映します。')) { revSel.clear(); run(arr, 'approved', '', 'OKにして、アプリに反映しました'); } };
+  const selBtn = h('button', { class: 'btn btn-primary btn-sm', type: 'button', onclick: () => bulk(sel(), '選んだ') });
+  const count = () => { selBtn.textContent = '選んだ ' + sel().length + ' 件をOK'; };
+  count();
+  b.append(h('div', { class: 'acts', style: 'position:sticky;top:0;z-index:5;background:var(--card,#fff);padding:8px;border:1px solid var(--line);border-radius:8px;flex-wrap:wrap' },
+    h('button', { class: 'btn btn-primary btn-sm', type: 'button', onclick: () => bulk(ok, '気になる点のない') }, '問題なし ' + ok.length + ' 件をOK'), selBtn,
+    h('button', { class: 'btn btn-ghost btn-sm', type: 'button', onclick: () => bulk(shown, '表示中の') }, '表示中をすべてOK')));
+  const reject = (e, r) => { if (r === null) return; revSel.delete(e.id); run([e], 'rejected', r.trim().slice(0, 200), '差し戻しました'); };
+  shown.forEach(e => b.append(h('div', { class: 'row', style: warnsOf(e).length ? 'border-left:4px solid #d97706;padding-left:10px' : '' }, h('div', { class: 'r1' }, h('input', { type: 'checkbox', checked: revSel.has(e.id), 'aria-label': entryTitle(e) + 'を選ぶ', style: 'width:22px;height:22px', onchange: (ev) => { if (ev.target.checked) revSel.add(e.id); else revSel.delete(e.id); count(); } }), h('span', { class: 'nm', text: entryTitle(e) }), h('span', { class: 'mini', text: staffName(e.uid) })),
     h('div', { class: 'mini', text: '送信：' + msgTime(secs(e.createdAt)) + (secs(e.updatedAt) > secs(e.createdAt) ? '　更新：' + msgTime(secs(e.updatedAt)) : '') }),
+    warnsOf(e).length ? h('div', { class: 'mini', style: 'color:#b45309;font-weight:700', text: '要確認：' + warnsOf(e).join('、') }) : null,
     ...entryCards(e),
     h('div', { class: 'acts' }, h('button', { class: 'btn btn-ghost btn-sm', type: 'button', onclick: (ev) => editEntry(e, ev.target.closest('.row')) }, '編集'), h('button', { class: 'btn btn-primary btn-sm', type: 'button', onclick: () => run([e], 'approved', '', 'OKにして、アプリに反映しました') }, 'OK（反映する）'),
-      h('button', { class: 'btn btn-danger btn-sm', type: 'button', onclick: () => { const r = prompt('差し戻しの理由（スタッフに表示されます）', ''); if (r !== null) run([e], 'rejected', r.trim().slice(0, 200), '差し戻しました'); } }, '差し戻す')))));
+      h('select', { 'aria-label': '差し戻す理由', style: 'max-width:11em', onchange: (ev) => { const v = ev.target.value; ev.target.value = ''; if (v) reject(e, v === 'other' ? prompt('差し戻しの理由（スタッフに表示されます）', '') : v); } },
+        h('option', { value: '' }, '差し戻す…'), ['誤字があります', '日本語訳を直してください', '例文が教材とちがいます', '赤字の語を直してください'].map(t => h('option', { value: t }, t)), h('option', { value: 'other' }, '理由を書く'))))));
   if (list.length > 100) b.append(h('p', { class: 'mini', text: '先頭の100件だけ表示しています。OKにすると、残りが出ます。' }));
 }
 /* 開発者：スタッフ・担当 */
