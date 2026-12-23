@@ -1224,12 +1224,17 @@ function pEntry(b) {
   const watched = new Set();
   function watch() { fields.forEach(f => { if (watched.has(f)) return; watched.add(f); f.addEventListener('input', syncBtn); f.addEventListener('change', syncBtn); }); }
   const submit = async () => {
-    if (noWrite()) return; err.hidden = true; const d = collect(); if (!d) return; if (kind) scrK = kind; saving = true; syncBtn();
+    if (noWrite()) return; err.hidden = true; const d = collect(); if (!d) return; if (kind) scrK = kind;
+    /* 1回目は送り返す。同じ番号でもう一度保存したら、そのまま開発者へ（承認画面に「要注意」が付く） */
+    const issues = checkEntry({ ...d, book: cur.book, n: cur.n }), ck = 'chk_' + uid + '_' + eid(cur.book, cur.n);
+    if (issues.length && !(mine && String(mine.reason || '').startsWith('自動チェック'))) { let again = false; try { again = localStorage.getItem(ck) === '1'; localStorage.setItem(ck, '1'); } catch (x_) { again = true; }
+      if (!again) { toast('送り返されました。確認してください'); fail('確認してください：' + issues.join('、') + '。直して保存してください。合っている場合は、もう一度「保存」を押すと開発者に送られます。'); return; } }
+    saving = true; syncBtn();
     try {
       const id = eid(cur.book, cur.n);
       if (mine) { const upd = { ...d, state: 'pending', updatedAt: F.serverTimestamp() }; if (cur.book !== 'KOBUN') { delete upd.src; delete upd.m; delete upd.more; } if (cur.book === 'SCR') SCR_KEYS.forEach(k => { const v = d[k]; if (v == null || v === '' || (Array.isArray(v) && !v.length)) { upd[k] = F.deleteField(); delete S.entries[id][k]; } }); await F.setDoc(F.doc(db, 'staff_entries', id), upd, { merge: true }); Object.assign(S.entries[id], d, { state: 'pending' }); }
       else { const base = { uid, book: cur.book, n: cur.n, ...d }; Object.keys(base).forEach(k => { if (base[k] === '' || base[k] == null || (Array.isArray(base[k]) && !base[k].length)) delete base[k]; }); base.state = 'pending'; base.createdAt = F.serverTimestamp(); await F.setDoc(F.doc(db, 'staff_entries', id), base); S.entries[id] = { id, ...base, _t: today() }; }
-      clearTimeout(saveT); try { localStorage.removeItem(dkey); } catch (e) {} await flush(); toast('保存しました（承認待ち）');
+      clearTimeout(saveT); try { localStorage.removeItem(dkey); localStorage.removeItem(ck); } catch (e) {} await flush(); toast('保存しました（承認待ち）');
       justSaved = eid(cur.book, cur.n); draw();
     } catch (e) { saving = false; syncBtn(); console.error('save failed', e);
       const code = (e && (e.code || e.message)) || '不明';
@@ -1458,8 +1463,30 @@ function hoReview(b) {
 }
 /* 承認画面：人の絞り込み、選択、気になる点の表示 */
 let revWho = ''; const revSel = new Set();
+/* 送信前の機械チェック（文末の . や 。、ed・s のつけ忘れ、ちがう単語）。意味が正しいかは分からない */
+const IRREG = 'be am is are was were been|go goes went gone|come came|take took taken|make made|get got gotten|give gave given|find found|think thought|bring brought|buy bought|catch caught|teach taught|have has had|do does did done|say said|see saw seen|know knew known|leave left|feel felt|keep kept|hold held|tell told|become became|begin began begun|write wrote written|rise rose risen|grow grew grown|draw drew drawn|lead led|lose lost|mean meant|meet met|pay paid|sell sold|send sent|spend spent|stand stood|understand understood|win won|choose chose chosen|speak spoke spoken|break broke broken|drive drove driven|eat ate eaten|fall fell fallen|fly flew flown|run ran|seek sought|lie lay lain|lay laid|bear bore borne born|build built|fight fought|hear heard|sleep slept|wear wore worn'.split('|').map(x => x.split(' '));
+function checkEntry(e) {
+  const out = []; if (e.book === 'SCR') return out;
+  const x = String(e.s || '').trim(), t = String(e.t || '').trim(), vocab = e.book === 'T1900' || e.book === 'T1200';
+  if (t && !/[。！？!?」』）)]$/.test(t)) out.push('日本語訳の最後に「。」がありません');
+  if (!vocab) return out;
+  if (x && !/[.!?]["'”’)]?$/.test(x)) out.push('英文の最後に「.」がありません');
+  const tail = x.match(/____\s?(ing|ied|ies|ed|es|d|s|r|er)(?![A-Za-z'])/);
+  if (tail) out.push('語尾の「' + tail[1] + '」が赤字に入っていません。空欄は「____」だけにして、答えに語尾まで入れてください');
+  const it = (V[e.book] || []).find(v => v.n === e.n), a = String(e.a || '').trim().toLowerCase();
+  if (!it || !a) return out;
+  const w = String(it.w).toLowerCase().split(' ')[0], a1 = a.split(' ')[0];
+  if (!(enForms(w).has(a1) || IRREG.some(g => g.includes(w) && g.includes(a1)))) return out.concat('答え「' + e.a + '」が、単語「' + it.w + '」とちがうようです');
+  if (a1 !== w) return out;
+  const l = x.toLowerCase(), verb = /(る|く|す|む|ぶ|つ|う|ぐ)([、，,；;／/（(\s]|$)/.test(String(it.m || ''));
+  if (verb && /\b(he|she|it) ____/.test(l)) out.push('主語が he / she / it です。s のつけ忘れかもしれません');
+  if (verb && /\b(has|have|had) ____/.test(l)) out.push('has / have / had の後です。ed（過去分詞）のつけ忘れかもしれません');
+  if (verb && /\b(yesterday|ago|last (week|night|month|year))\b/.test(l) && !/\b(to|did|didn't|could|would) ____/.test(l)) out.push('過去の文です。ed（過去形）のつけ忘れかもしれません');
+  if (/\b(many|several|these|those|two|three) ____/.test(l)) out.push('複数の語の後です。s のつけ忘れかもしれません');
+  return out;
+}
 function warnsOf(e) {
-  const w = [], vocab = e.book === 'T1900' || e.book === 'T1200';
+  const w = checkEntry(e), vocab = e.book === 'T1900' || e.book === 'T1200';
   if (e.book !== 'SCR' && !String(e.t || '').trim()) w.push('訳がありません');
   if (vocab && !String(e.s || '').includes('____')) w.push('____ がありません');
   if (vocab && e.a && String(e.s || '').toLowerCase().split(/[^a-z'-]+/).includes(String(e.a).toLowerCase())) w.push('答えが例文に残っています');
@@ -1478,6 +1505,11 @@ function pReview(b) {
   if (undo.length) b.append(h('div', { class: 'notice notice-warn', style: 'display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap' }, h('span', { text: '直前に反映：' + (undo.length === 1 ? entryTitle(undo[0]) : undo.length + ' 件') }),
     h('button', { class: 'btn btn-ghost btn-sm', type: 'button', onclick: () => { if (confirm(undo.length + ' 件の反映を取り消して、承認待ちに戻します。')) { lastOk = []; unapprove(undo, 'pending', ''); } } }, '取り消す')));
   if (!list.length) return b.append(empty('確認待ちの入力は、ありません。'));
+  const bad = list.filter(e => checkEntry(e).length && !String(e.reason || '').startsWith('自動チェック'));
+  if (bad.length) b.append(h('button', { class: 'btn btn-danger btn-sm', type: 'button', onclick: async (ev) => {
+    if (!confirm('自動チェックに当たった ' + bad.length + ' 件を、理由を付けてスタッフに送り返します。')) return; ev.target.disabled = true;
+    try { for (const e of bad) await decide([e], 'rejected', ('自動チェック：' + checkEntry(e).join('、')).slice(0, 200)); toast(bad.length + ' 件を送り返しました'); } catch (e) { toast(msgOf(e)); } draw();
+  } }, '自動チェックに当たった ' + bad.length + ' 件を送り返す'));
   const who = [...new Set(all.map(e => e.uid))];
   const chip = (id, label) => h('button', { class: 'btn btn-sm ' + (revWho === id ? 'btn-primary' : 'btn-ghost'), type: 'button', onclick: () => { revWho = id; revSel.clear(); draw(); } }, label);
   b.append(h('div', { class: 'acts', style: 'flex-wrap:wrap' }, chip('', 'すべて ' + all.length), who.map(id => chip(id, staffName(id) + ' ' + all.filter(e => e.uid === id).length))));
@@ -1491,7 +1523,7 @@ function pReview(b) {
   const reject = (e, r) => { if (r === null) return; revSel.delete(e.id); run([e], 'rejected', r.trim().slice(0, 200), '差し戻しました'); };
   shown.forEach(e => b.append(h('div', { class: 'row', style: warnsOf(e).length ? 'border-left:4px solid #d97706;padding-left:10px' : '' }, h('div', { class: 'r1' }, h('input', { type: 'checkbox', checked: revSel.has(e.id), 'aria-label': entryTitle(e) + 'を選ぶ', style: 'width:22px;height:22px', onchange: (ev) => { if (ev.target.checked) revSel.add(e.id); else revSel.delete(e.id); count(); } }), h('span', { class: 'nm', text: entryTitle(e) }), h('span', { class: 'mini', text: staffName(e.uid) })),
     h('div', { class: 'mini', text: '送信：' + msgTime(secs(e.createdAt)) + (secs(e.updatedAt) > secs(e.createdAt) ? '　更新：' + msgTime(secs(e.updatedAt)) : '') }),
-    warnsOf(e).length ? h('div', { class: 'mini', style: 'color:#b45309;font-weight:700', text: '要確認：' + warnsOf(e).join('、') }) : null,
+    warnsOf(e).length ? h('div', { class: 'mini', style: 'color:#b45309;font-weight:700', text: '⚠ 要注意：' + warnsOf(e).join('、') }) : null,
     ...entryCards(e),
     h('div', { class: 'acts' }, h('button', { class: 'btn btn-ghost btn-sm', type: 'button', onclick: (ev) => editEntry(e, ev.target.closest('.row')) }, '編集'), h('button', { class: 'btn btn-primary btn-sm', type: 'button', onclick: () => run([e], 'approved', '', 'OKにして、アプリに反映しました') }, 'OK（反映する）'),
       h('select', { 'aria-label': '差し戻す理由', style: 'max-width:11em', onchange: (ev) => { const v = ev.target.value; ev.target.value = ''; if (v) reject(e, v === 'other' ? prompt('差し戻しの理由（スタッフに表示されます）', '') : v); } },
