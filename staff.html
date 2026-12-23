@@ -556,6 +556,44 @@ function renderNotStaff() {
 }
 
 /* ---------- 読み込み ---------- */
+/* ---------- すぐに反映する（チャットと同じく、変わったら届く） ---------- */
+let liveSubs = [], redrawT = 0, returning = false;
+function liveStop() { liveSubs.forEach(u => u()); liveSubs = []; clearTimeout(redrawT); }
+/* 入力や編集の途中は、画面を作り直さずに待つ */
+const busy = () => { const a = document.activeElement; return !!view.querySelector('.edit') || !!(a && view.contains(a) && /^(TEXTAREA|SELECT|INPUT)$/.test(a.tagName) && a.type !== 'checkbox'); };
+function redrawSoon(ms = 150) {
+  clearTimeout(redrawT);
+  redrawT = setTimeout(() => {
+    if (busy()) return redrawSoon(1000);
+    const y = window.scrollY, open = [...view.querySelectorAll('details')].map(d => d.open);
+    draw();
+    view.querySelectorAll('details').forEach((d, i) => { d.open = !!open[i]; });
+    window.scrollTo({ top: y, behavior: 'instant' });
+  }, ms);
+}
+/* 開発者の画面を開いている間、まだチェックを通っていない承認待ちは、自動で送り返す */
+async function autoReturn() {
+  if (returning || !isOfficial || preview) return;
+  const bad = Object.values(S.entries).filter(e => e.state === 'pending' && !e.checked && checkEntry(e).length);
+  if (!bad.length) return;
+  returning = true;
+  try { for (const e of bad) await decide([e], 'rejected', ('自動チェック：' + checkEntry(e).join('、')).slice(0, 200)); toast('自動チェックで ' + bad.length + ' 件を送り返しました'); }
+  catch (e) { toast(msgOf(e)); }
+  returning = false; redrawSoon();
+}
+function liveStart() {
+  liveStop();
+  const C = (n) => F.collection(db, n), mine = (n) => F.query(C(n), F.where('uid', '==', user.uid));
+  const data = (d) => ({ id: d.id, ...d.data({ serverTimestamps: 'estimate' }) });
+  const watch = (ref, apply) => liveSubs.push(F.onSnapshot(ref, (snap) => { apply(snap); redrawSoon(); }, (e) => console.warn('live watch failed', e)));
+  watch(isOfficial ? F.query(C('staff_entries'), F.limit(6000)) : mine('staff_entries'), (snap) => { S.entries = Object.fromEntries(snap.docs.map(d => [d.id, data(d)])); autoReturn(); });
+  watch(isOfficial ? C('staff_payouts') : mine('staff_payouts'), (snap) => { S.payouts = snap.docs.map(data); });
+  if (isOfficial) {
+    watch(C('staff'), (snap) => { S.staff = snap.docs.map(data); const m = realMe && S.staff.find(x => x.id === realMe.id); if (m) { Object.assign(realMe, m); if (!preview && me) Object.assign(me, m); } });
+    watch(C('staff_time'), (snap) => { S.time = snap.docs.map(data); });
+  } else watch(F.doc(db, 'staff', user.uid), (d) => { if (d.exists()) Object.assign(me, d.data()); });
+  watch(isOfficial ? C('staff_handover') : F.query(C('staff_handover'), F.where('to', '==', user.uid)), () => {});
+}
 async function load() {
   view.replaceChildren(h('p', { class: 'muted center', style: 'margin-top:80px', text: '読み込み中…' }));
   try {
@@ -578,6 +616,7 @@ async function load() {
   if (me && !preview) startTracking();
   draw();
   watchChat();
+  liveStart();
 }
 const STAFF_TABS = [['home', 'ホーム'], ['entry', 'データ入力'], ['pay', '分配'], ['hand', '担当を渡す']];
 const ADMIN_TABS = [['review', '確認・一覧'], ['people', 'スタッフ管理']];
@@ -739,7 +778,7 @@ function watchRoom() {
     first = false; paintRoom();
   }, (e) => console.warn('room watch failed', e));
 }
-function chatClose() { if (unsubRoomW) unsubRoomW(); unsubRoomW = null; if (unsubReads) unsubReads(); unsubReads = null; roomReads = []; roomRows = []; if (unsubQ) unsubQ(); unsubQ = null; chatOpen = false; qaUid = ''; if (chatBox) chatBox.remove(); chatBox = null; if (fab) fab.remove(); fab = null; qaRefresh = null; }
+function chatClose() { liveStop(); if (unsubRoomW) unsubRoomW(); unsubRoomW = null; if (unsubReads) unsubReads(); unsubReads = null; roomReads = []; roomRows = []; if (unsubQ) unsubQ(); unsubQ = null; chatOpen = false; qaUid = ''; if (chatBox) chatBox.remove(); chatBox = null; if (fab) fab.remove(); fab = null; qaRefresh = null; }
 /* 右下のチャットマークと、開いている画面をまとめて更新する */
 function chatSync() {
   const dev = isDevView();
@@ -1231,6 +1270,7 @@ function pEntry(b) {
     const issues = checkEntry({ ...d, book: cur.book, n: cur.n }), ck = 'chk_' + uid + '_' + eid(cur.book, cur.n);
     if (issues.length && !(mine && String(mine.reason || '').startsWith('自動チェック'))) { let again = false; try { again = localStorage.getItem(ck) === '1'; localStorage.setItem(ck, '1'); } catch (x_) { again = true; }
       if (!again) { toast('送り返されました。確認してください'); fail('⚠ 要注意：' + issues.join('、') + '（これは自動チェッカーによる自動解析で送り返されました。）直して保存してください。合っている場合は、もう一度「保存」を押すと開発者に送られます。'); return; } }
+    d.checked = true; // 1回目の送り返しを通ったもの（2回目は、問題が残っていても開発者へ）
     saving = true; syncBtn();
     try {
       const id = eid(cur.book, cur.n);
@@ -1384,17 +1424,35 @@ function pData(b) {
 /* 開発者：送られた内容を、反映の前に直す（送信時刻は変えない） */
 function editEntry(e, row) {
   if (row.querySelector('.edit')) return;
-  const F_ = [['s', '例文'], ['t', '訳'], ['a', '答え'], ['hl', '強調する語'], ['src', '出典'], ['extra', '補足']].filter(([k]) => k === 's' || k === 't' || k in e);
-  const ins = F_.map(([k]) => h('textarea', { rows: '2', maxlength: k === 's' || k === 't' ? '200' : '60', style: 'width:100%;font-size:16px', value: e[k] || '' }));
+  const y = window.scrollY, kobun = e.book === 'KOBUN';
+  const FIELDS = [['s', '例文'], ['t', '訳'], ['a', '答え'], ['hl', '強調する語'], ['src', '出典'], ['extra', '補足']];
+  /* 古文単語は、例文ごと（1つ目と more の分）に欄を出す */
+  const blocks = [e, ...(kobun ? e.more || [] : [])].map((x, i) => {
+    const keys = FIELDS.filter(([k]) => k === 's' || k === 't' || (kobun ? k !== 'extra' : i === 0 && k in e));
+    const ins = keys.map(([k]) => h('textarea', { rows: '2', maxlength: k === 's' || k === 't' ? '200' : '60', style: 'width:100%;font-size:16px', value: x[k] || '' }));
+    return { x, keys, ins };
+  });
+  /* 画面は作り直さず、この1件だけを差し替える（スクロール位置が変わらない） */
+  const close = () => { box.remove(); window.scrollTo({ top: y, behavior: 'instant' }); };
   const save = async () => {
-    const d = {}; F_.forEach(([k], i) => { d[k] = ins[i].value.trim(); });
-    if (d.s.length < 5) return toast('例文は5文字以上で入力してください。');
-    if ((e.book === 'T1900' || e.book === 'T1200') && !d.s.includes('____')) return toast('例文には ____ を入れてください。');
-    try { await F.updateDoc(F.doc(db, 'staff_entries', e.id), d); Object.assign(e, d); toast('直しました'); draw(); } catch (er) { toast(msgOf(er)); }
+    const vals = blocks.map(({ keys, ins }) => Object.fromEntries(keys.map(([k], i) => [k, ins[i].value.trim()])));
+    if (vals.some(v => v.s.length < 5)) return toast('例文は5文字以上で入力してください。');
+    if ((e.book === 'T1900' || e.book === 'T1200') && !vals[0].s.includes('____')) return toast('例文には ____ を入れてください。');
+    const d = { ...vals[0] };
+    if (kobun && blocks.length > 1) d.more = blocks.slice(1).map(({ x }, i) => ({ ...x, ...vals[i + 1] }));
+    try {
+      await F.updateDoc(F.doc(db, 'staff_entries', e.id), d); Object.assign(e, d); toast('直しました');
+      row.querySelector('.cards').replaceChildren(...entryCards(e));
+      const w = warnsOf(e), el = row.querySelector('.warn'); el.textContent = w.length ? '⚠ 要注意：' + w.join('、') : ''; row.style.borderLeft = w.length ? '4px solid #d97706' : ''; row.style.paddingLeft = w.length ? '10px' : '';
+      close();
+    } catch (er) { toast(msgOf(er)); }
   };
-  row.append(h('div', { class: 'edit stack' }, F_.map(([, l], i) => h('label', { class: 'mini' }, l, ins[i])),
-    h('div', { class: 'acts' }, h('button', { class: 'btn btn-primary btn-sm', type: 'button', onclick: save }, '保存'), h('button', { class: 'btn btn-ghost btn-sm', type: 'button', onclick: () => draw() }, 'やめる'))));
+  const box = h('div', { class: 'edit stack' }, blocks.map(({ keys, ins }, n) => h('div', { class: 'stack' }, blocks.length > 1 ? h('b', { text: '例文 ' + (n + 1) }) : null, keys.map(([, l], i) => h('label', { class: 'mini' }, l, ins[i])))),
+    h('div', { class: 'acts' }, h('button', { class: 'btn btn-primary btn-sm', type: 'button', onclick: save }, '保存'), h('button', { class: 'btn btn-ghost btn-sm', type: 'button', onclick: close }, 'やめる')));
+  row.append(box);
 }
+/* 承認画面：人の絞り込み、選択、気になる点の表示 */
+let revWho = ''; const revSel = new Set();
 /* ---------- 担当を渡す ---------- */
 const HO_STATE = { offered: '返事待ち', accepted: '承諾（開発者の反映待ち）', declined: '拒否', canceled: '取り下げ', done: '反映ずみ' };
 const hoText = (x) => x.fromName + ' → ' + x.toName + '　' + SETS[x.book].label + ' ' + (x.nums ? fmtNums(x.nums) : x.a + '〜' + x.b) + '（' + (x.nums ? x.nums.length : x.b - x.a + 1) + '語）';
@@ -1463,8 +1521,6 @@ function hoReview(b) {
       hoBtn('反映', 'btn-primary', () => applyHandover(x).catch(e => toast(msgOf(e)))), hoBtn('取り下げる', 'btn-ghost', () => setState(x, 'canceled')))));
   })).catch(e => box.append(empty(msgOf(e))));
 }
-/* 承認画面：人の絞り込み、選択、気になる点の表示 */
-let revWho = ''; const revSel = new Set();
 /* 送信前の機械チェック（文末の . や 。、ed・s のつけ忘れ、ちがう単語）。意味が正しいかは分からない */
 const IRREG = 'be am is are was were been|go goes went gone|come came|take took taken|make made|get got gotten|give gave given|find found|think thought|bring brought|buy bought|catch caught|teach taught|have has had|do does did done|say said|see saw seen|know knew known|leave left|feel felt|keep kept|hold held|tell told|become became|begin began begun|write wrote written|rise rose risen|grow grew grown|draw drew drawn|lead led|lose lost|mean meant|meet met|pay paid|sell sold|send sent|spend spent|stand stood|understand understood|win won|choose chose chosen|speak spoke spoken|break broke broken|drive drove driven|eat ate eaten|fall fell fallen|fly flew flown|run ran|seek sought|lie lay lain|lay laid|bear bore borne born|build built|fight fought|hear heard|sleep slept|wear wore worn'.split('|').map(x => x.split(' '));
 function checkEntry(e) {
@@ -1507,11 +1563,6 @@ function pReview(b) {
   if (undo.length) b.append(h('div', { class: 'notice notice-warn', style: 'display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap' }, h('span', { text: '直前に反映：' + (undo.length === 1 ? entryTitle(undo[0]) : undo.length + ' 件') }),
     h('button', { class: 'btn btn-ghost btn-sm', type: 'button', onclick: () => { if (confirm(undo.length + ' 件の反映を取り消して、承認待ちに戻します。')) { lastOk = []; unapprove(undo, 'pending', ''); } } }, '取り消す')));
   if (!list.length) return b.append(empty('確認待ちの入力は、ありません。'));
-  const bad = list.filter(e => checkEntry(e).length);
-  if (bad.length) b.append(h('button', { class: 'btn btn-danger btn-sm', type: 'button', onclick: async (ev) => {
-    if (!confirm('自動チェックに当たった ' + bad.length + ' 件を、理由を付けてスタッフに送り返します。')) return; ev.target.disabled = true;
-    try { for (const e of bad) await decide([e], 'rejected', ('自動チェック：' + checkEntry(e).join('、')).slice(0, 200)); toast(bad.length + ' 件を送り返しました'); } catch (e) { toast(msgOf(e)); } draw();
-  } }, '自動チェックに当たった ' + bad.length + ' 件を送り返す'));
   const who = [...new Set(all.map(e => e.uid))];
   const chip = (id, label) => h('button', { class: 'btn btn-sm ' + (revWho === id ? 'btn-primary' : 'btn-ghost'), type: 'button', 'aria-pressed': String(revWho === id), style: 'border-radius:999px;padding:8px 18px', onclick: () => { revWho = id; revSel.clear(); draw(); } }, label);
   b.append(h('div', { class: 'mini', style: 'margin:18px 0 8px', text: '表示する人' }), h('div', { style: 'display:flex;flex-wrap:wrap;gap:12px;margin-bottom:18px' }, chip('', 'すべて ' + all.length), who.map(id => chip(id, staffName(id) + ' ' + all.filter(e => e.uid === id).length))));
@@ -1520,13 +1571,13 @@ function pReview(b) {
   const count = () => { const n = sel().length; selBtn.textContent = '✓ 選んだ ' + n + ' 件をOK'; selBtn.style.display = n ? '' : 'none'; };
   count();
   b.append(h('div', { style: 'position:sticky;top:0;z-index:5;display:flex;flex-direction:column;gap:12px;background:var(--card,var(--bg));padding:14px;margin-bottom:16px;border:1px solid var(--line);border-radius:10px' },
-    h('button', { class: 'btn btn-primary', type: 'button', style: 'width:100%;padding:12px', onclick: () => bulk(ok, '気になる点のない') }, '✓ 問題なしの ' + ok.length + ' 件をまとめてOK'), selBtn,
+    h('button', { class: 'btn btn-primary', type: 'button', style: 'width:100%;padding:12px', onclick: () => bulk(shown.filter(e => !warnsOf(e).length), '気になる点のない') }, '✓ 問題なしの ' + ok.length + ' 件をまとめてOK'), selBtn,
     ok.length < shown.length ? h('button', { class: 'btn btn-ghost btn-sm', type: 'button', style: 'align-self:flex-end', onclick: () => bulk(shown, '表示中の') }, '要注意も含めて ' + shown.length + ' 件すべてOK') : null));
   const reject = (e, r) => { if (r === null) return; revSel.delete(e.id); run([e], 'rejected', r.trim().slice(0, 200), '差し戻しました'); };
   shown.forEach(e => b.append(h('div', { class: 'row', style: warnsOf(e).length ? 'border-left:4px solid #d97706;padding-left:10px' : '' }, h('div', { class: 'r1' }, h('input', { type: 'checkbox', checked: revSel.has(e.id), 'aria-label': entryTitle(e) + 'を選ぶ', style: 'width:22px;height:22px', onchange: (ev) => { if (ev.target.checked) revSel.add(e.id); else revSel.delete(e.id); count(); } }), h('span', { class: 'nm', text: entryTitle(e) }), h('span', { class: 'mini', text: staffName(e.uid) })),
     h('div', { class: 'mini', text: '送信：' + msgTime(secs(e.createdAt)) + (secs(e.updatedAt) > secs(e.createdAt) ? '　更新：' + msgTime(secs(e.updatedAt)) : '') }),
-    warnsOf(e).length ? h('div', { class: 'mini', style: 'color:#b45309;font-weight:700', text: '⚠ 要注意：' + warnsOf(e).join('、') }) : null,
-    ...entryCards(e),
+    h('div', { class: 'mini warn', style: 'color:#b45309;font-weight:700', text: warnsOf(e).length ? '⚠ 要注意：' + warnsOf(e).join('、') : '' }),
+    h('div', { class: 'cards stack' }, entryCards(e)),
     h('div', { class: 'acts' }, h('button', { class: 'btn btn-ghost btn-sm', type: 'button', onclick: (ev) => editEntry(e, ev.target.closest('.row')) }, '編集'), h('button', { class: 'btn btn-primary btn-sm', type: 'button', onclick: () => run([e], 'approved', '', 'OKにして、アプリに反映しました') }, 'OK（反映する）'),
       h('select', { 'aria-label': '差し戻す理由', style: 'max-width:11em', onchange: (ev) => { const v = ev.target.value; ev.target.value = ''; if (v) reject(e, v === 'other' ? prompt('差し戻しの理由（スタッフに表示されます）', '') : v); } },
         h('option', { value: '' }, '差し戻す…'), ['誤字があります', '日本語訳を直してください', '例文が教材とちがいます', '赤字の語を直してください'].map(t => h('option', { value: t }, t)), h('option', { value: 'other' }, '理由を書く'))))));
