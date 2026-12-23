@@ -1185,26 +1185,25 @@ function pEntry(b) {
     else if (!locked && !preview) { const f0 = fields.find(f => f.tagName === 'INPUT'); if (f0) f0.focus({ preventScroll: true }); }
   }, 0);
 }
-let roomDraft = '', unsubRoom = null;
+let unsubRoom = null, roomComp = null;
 function pRoom(b) {
   if (unsubRoom) { unsubRoom(); unsubRoom = null; }
-  if (preview) { b.append(h('div', { class: 'mini', text: 'プレビュー中は、チャットを表示しません。' })); return; }
-  const list = h('div', { style: 'max-height:55vh;overflow-y:auto' }, h('div', { class: 'mini', text: '読み込み中…' }));
-  const input = h('textarea', { rows: 2, maxlength: 500, placeholder: '全員へのメッセージ', style: 'width:100%', oninput: (e) => { roomDraft = e.target.value; } });
-  input.value = roomDraft;
-  const send = h('button', { class: 'btn btn-primary btn-sm', type: 'button', onclick: async () => {
-    const text = input.value.trim(); if (!text) return; send.disabled = true;
-    try { await F.addDoc(F.collection(db, 'staff_chat'), { uid: user.uid, name: me ? me.name : '開発者', text, dev: !me, createdAt: F.serverTimestamp() }); input.value = roomDraft = ''; }
-    catch (e) { toast(msgOf(e)); }
-    send.disabled = false;
-  } }, '送信');
-  b.append(list, input, send);
-  unsubRoom = F.onSnapshot(F.query(F.collection(db, 'staff_chat'), F.orderBy('createdAt', 'desc'), F.limit(100)), (snap) => {
-    const rows = snap.docs.map(d => d.data({ serverTimestamps: 'estimate' })).reverse();
-    list.replaceChildren(...rows.map(m => h('div', { style: 'margin:8px 0' }, h('div', { class: 'mini', text: (m.dev ? '開発者' : m.name) + '　' + msgTime(secs(m.createdAt)) }), h('div', { style: 'white-space:pre-wrap;overflow-wrap:anywhere', text: m.text }))));
-    if (!rows.length) list.append(h('div', { class: 'mini', text: 'まだメッセージはありません' }));
-    list.scrollTop = list.scrollHeight;
-  }, (e) => list.replaceChildren(h('div', { class: 'mini', text: msgOf(e) })));
+  if (preview) { b.append(empty('プレビュー中は、チャットを表示しません。')); return; }
+  const msgs = h('div', { class: 'msgs', 'aria-live': 'polite' });
+  if (!roomComp) roomComp = composer(async (text, img) => { await F.addDoc(F.collection(db, 'staff_chat'), { uid: user.uid, name: me ? me.name : '開発者', text: text || IMG_TEXT, dev: !me, createdAt: F.serverTimestamp(), ...(img ? { img } : {}) }); });
+  b.append(h('div', { class: 'chatpage', style: 'grid-template-columns:minmax(0,1fr)' }, h('div', { class: 'chatmain' }, h('div', { class: 'chathead' }, h('span', { text: '全員チャット' })), msgs, roomComp)));
+  unsubRoom = F.onSnapshot(F.query(F.collection(db, 'staff_chat'), F.orderBy('createdAt', 'desc'), F.limit(60)), (snap) => {
+    const near = !msgs.childElementCount || msgs.scrollHeight - msgs.scrollTop - msgs.clientHeight < 80, toEnd = () => { if (near) msgs.scrollTop = msgs.scrollHeight; };
+    const rows = snap.docs.map(d => ({ id: d.id, ...d.data({ serverTimestamps: 'estimate' }) })).reverse();
+    msgs.replaceChildren(...(rows.length ? rows.map(m => {
+      const mine = m.uid === user.uid, text = m.img && m.text === IMG_TEXT ? '' : m.text;
+      return h('div', { class: 'msg' + (mine ? ' me' : '') },
+        h('div', { class: 'bubble' }, text ? h('div', { text }) : null, okImg(m.img) ? h('button', { class: 'pic', type: 'button', 'aria-label': '画像を大きく表示', onclick: () => zoom(m.img) }, h('img', { src: m.img, alt: '送られた画像', onload: toEnd })) : null),
+        h('div', { class: 'meta' }, h('span', { text: (mine ? '' : (m.dev ? '開発者' : m.name) + '　') + msgTime(secs(m.createdAt)) }),
+          mine || isOfficial ? h('button', { class: 'lnk', type: 'button', onclick: async () => { if (!confirm('このメッセージを消します。')) return; try { await F.deleteDoc(F.doc(db, 'staff_chat', m.id)); } catch (e) { toast(msgOf(e)); } } }, '消す') : null));
+    }) : [empty('まだメッセージはありません。')]));
+    toEnd();
+  }, (e) => msgs.replaceChildren(empty(msgOf(e))));
 }
 function pPay(b) {
   const po = S.payouts.find(p => p.uid === me.id);
