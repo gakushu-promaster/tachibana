@@ -1506,11 +1506,11 @@ function staffSummary(s) {
   const late = s.active && !s.admin && !s.noPay && need > 0 && need > pace * 2;
   const kpi = (l, v, warn) => h('div', { class: 'kpi' }, h('small', { text: l }), h('b', { text: v, style: warn ? 'color:#c0392b' : '' }));
   return h('div', { class: 'stack' },
-    late ? h('div', { class: 'notice notice-warn', text: '遅れぎみ：1日 ' + need + ' 語必要ですが、最近7日の平均は ' + pace.toFixed(1) + ' 語です。' }) : null,
-    h('div', { class: 'kpis' }, kpi('予想金額', po ? yen(po.amount) : '—'), kpi('承認／担当', ap + '／' + ws), kpi('1日に必要', need === null ? '—' : need + '語', late)),
+    late ? h('div', { class: 'notice notice-warn', text: '遅れぎみ：1日 ' + need + ' 語必要ですが、最近7日の入力（承認待ちを含む）は1日平均 ' + pace.toFixed(1) + ' 語です。' }) : null,
+    h('div', { class: 'kpis' }, kpi('予想金額', po ? yen(po.amount) : '—'), kpi('承認／担当', ap + '／' + ws), kpi('承認待ち（未承認）', pe + '語'), kpi('未入力', Math.max(0, ws - ap - pe) + '語'), kpi('1日に必要', need === null ? '—' : need + '語', late)),
     barDual(ap, pe, ws),
-    h('div', { class: 'mini', text: '承認待ち ' + pe + '　差し戻し ' + rj + '　入力時間 ' + hms(secOf(s.id)) }),
-    ws ? tableOf([['単語帳', '番号', '承認／担当'], ...SET_KEYS.filter(k => rangeOf(s, k)).map(k => { const r = rangeOf(s, k); return [SETS[k].label, fmtNums(r.list), inRangeCount(s.id, k, 'approved') + '／' + r.list.length]; })]) : null,
+    h('div', { class: 'mini', text: '差し戻し ' + rj + '　入力時間 ' + hms(secOf(s.id)) }),
+    ws ? tableOf([['単語帳', '番号', '承認／担当', '承認待ち'], ...SET_KEYS.filter(k => rangeOf(s, k)).map(k => { const r = rangeOf(s, k); return [SETS[k].label, fmtNums(r.list), inRangeCount(s.id, k, 'approved') + '／' + r.list.length, inRangeCount(s.id, k, 'pending')]; })]) : null,
     days.length ? fold('作業時間', tableOf([['日付', '入力時間'], ...days.map(t => [t.date, hms(t.sec)])])) : null,
     moveBox(s));
 }
