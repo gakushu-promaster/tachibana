@@ -577,9 +577,16 @@ async function load() {
   draw();
   watchChat();
 }
-const STAFF_TABS = [['home', 'ホーム'], ['entry', 'データ入力'], ['pay', '分配'], ['hand', '担当を渡す'], ['room', '全員チャット']];
-const ADMIN_TABS = [['review', '確認して反映'], ['data', '承認済みの一覧'], ['qa', 'チャット'], ['people', 'スタッフ・担当'], ['progress', '進捗'], ['time', '作業時間'], ['payroll', '分配']];
-const tabs = () => preview ? STAFF_TABS : [].concat(me ? STAFF_TABS : [], me && isOfficial ? [['|', '']] : [], isOfficial ? (me ? ADMIN_TABS : [['room', '全員チャット'], ...ADMIN_TABS]) : []);
+const STAFF_TABS = [['home', 'ホーム'], ['entry', 'データ入力'], ['pay', '分配'], ['hand', '担当を渡す'], ['qa', 'チャット']];
+const ADMIN_TABS = [['review', '確認・一覧'], ['people', 'スタッフ管理']];
+const tabs = () => preview ? STAFF_TABS : [].concat(me ? STAFF_TABS : [], me && isOfficial ? [['|', '']] : [], isOfficial ? (me ? ADMIN_TABS : [['qa', 'チャット'], ...ADMIN_TABS]) : []);
+/* 開発者の画面は、似たものを1つのタブにまとめて、中で切り替える */
+const subTab = {};
+function pGroup(b, key, list) {
+  const cur_ = list.find(x => x[0] === subTab[key]) || list[0];
+  b.append(h('div', { class: 'acts' }, list.map(([k, l]) => h('button', { class: 'btn btn-sm ' + (k === cur_[0] ? 'btn-primary' : 'btn-ghost'), type: 'button', onclick: () => { subTab[key] = k; draw(); } }, l))));
+  cur_[2](b);
+}
 const pendCount = () => entriesIn(null, null, 'pending').length;
 S.questions = [];
 /* 返事は replies に1通ずつ入る（以前の形式は answer の1件） */
@@ -711,11 +718,10 @@ function markRoom() {
   if (!top || top <= roomMarked) return;
   roomMarked = top; F.setDoc(F.doc(db, 'staff_chat_read', user.uid), { at: F.serverTimestamp(), dev: !me }).catch(() => { roomMarked = 0; });
 }
+const roomNew = () => user ? roomRows.filter(m => m.uid !== user.uid && secs(m.createdAt) > roomSeen).length : 0;
 function paintRoom() {
   if (!user || preview) return;
-  if (tab === 'room' && !document.hidden && roomRows.length) { markRoom(); roomSeen = Math.max(roomSeen, ...roomRows.map(m => secs(m.createdAt))); try { localStorage.setItem(roomKey(), String(roomSeen)); } catch (e) {} }
-  const n = roomRows.filter(m => m.uid !== user.uid && secs(m.createdAt) > roomSeen).length;
-  const t = view.querySelector('.tabs [data-k=room]'); if (t) t.replaceChildren('全員チャット', ...(n ? [cnt(n)] : []));
+  if (inRoom() && !document.hidden && roomRows.length) { markRoom(); roomSeen = Math.max(roomSeen, ...roomRows.map(m => secs(m.createdAt))); try { localStorage.setItem(roomKey(), String(roomSeen)); } catch (e) {} }
 }
 function watchRoom() {
   if (unsubRoomW) unsubRoomW();
@@ -728,7 +734,7 @@ function watchRoom() {
   unsubRoomW = F.onSnapshot(F.query(F.collection(db, 'staff_chat'), F.orderBy('createdAt', 'desc'), F.limit(60)), (snap) => {
     roomRows = snap.docs.map(d => d.data({ serverTimestamps: 'estimate' }));
     const top = roomRows[0];
-    if (!first && top && secs(top.createdAt) > roomLast && top.uid !== user.uid && tab !== 'room') toast('全員チャットに新しいメッセージ：' + (top.dev ? '開発者' : top.name));
+    if (!first && top && secs(top.createdAt) > roomLast && top.uid !== user.uid && !inRoom()) toast('全員チャットに新しいメッセージ：' + (top.dev ? '開発者' : top.name));
     if (top) roomLast = secs(top.createdAt);
     first = false; paintRoom();
   }, (e) => console.warn('room watch failed', e));
@@ -738,52 +744,80 @@ function chatClose() { if (unsubRoomW) unsubRoomW(); unsubRoomW = null; if (unsu
 function chatSync() {
   const dev = isDevView();
   if (!fab) {
-    fab = h('button', { class: 'fab', type: 'button', onclick: () => { if (isDevView()) { tab = 'qa'; draw(); window.scrollTo(0, 0); } else { chatOpen = true; chatSync(); const t = chatBox.querySelector('textarea'); if (t) t.focus(); } } });
+    fab = h('button', { class: 'fab', type: 'button', onclick: () => { tab = 'qa'; draw(); window.scrollTo(0, 0); } });
     fab.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 11.5a8.4 8.4 0 0 1-12.2 7.5L3 21l2-5.8A8.4 8.4 0 1 1 21 11.5z"/><path d="M8.5 11.5h.01M12.5 11.5h.01M16.5 11.5h.01"/></svg><span class="badge" hidden></span>';
     document.body.append(fab);
   }
   const key = (dev ? 'dev' : myUid()) + (preview ? ':p' : '');
   if (key !== chatKey) { if (chatBox) chatBox.remove(); chatBox = null; chatOpen = false; chatKey = key; }
-  if (chatOpen && !dev) { if (!chatBox) { chatBox = buildChat(); document.body.append(chatBox); } chatBox.refresh(); markRead(); }
-  else if (chatBox) { chatBox.remove(); chatBox = null; }
+  paintRoom();
   if (tab === 'qa' && qaRefresh) qaRefresh();
   const n = dev ? newFromStaff() : newForStaff(), badge = fab.querySelector('.badge');
   badge.hidden = !n; badge.textContent = n > 99 ? '99+' : String(n); fab.setAttribute('aria-label', (dev ? 'スタッフとのチャット' : '開発者とチャット') + (n ? '（新着' + n + '件）' : ''));
-  fab.hidden = chatOpen || (dev && tab === 'qa');
-  paintRoom();
-  const qt = view.querySelector('.tabs [data-k=qa]'); if (qt) qt.replaceChildren('チャット', ...(newFromStaff() ? [cnt(newFromStaff())] : []));
+  fab.hidden = tab === 'qa';
+  const total = n + roomNew(), qt = view.querySelector('.tabs [data-k=qa]'); if (qt) qt.replaceChildren('チャット', ...(total ? [cnt(total)] : []));
+  todayPlan();
 }
 let seenHook = false;
+/* 終了日までに終えるための、今日の目標。一日を通して同じ数になるように、今日入力した分を足して割る */
+let periodEnd = '';
+function quota() {
+  if (!me || me.noPay || preview || !periodEnd) return null;
+  const days = Math.round((Date.parse(periodEnd) - Date.parse(today())) / 86400000) + 1; if (!(days > 0)) return null;
+  const uid = myUid(), todayN = entriesIn(uid).filter(e => isToday(e) && e.state !== 'rejected').length;
+  let rem = 0; SET_KEYS.forEach(k => { const r = rangeOf(me, k); if (r) r.list.forEach(n => { const e = S.entries[eid(k, n)]; if (!e || e.state === 'rejected') rem++; }); });
+  return { n: Math.ceil((rem + todayN) / days), todayN, rem, days };
+}
+const quotaText = (q) => '今日は ' + q.n + ' 語やると、終了日（' + periodEnd.slice(5).replace('-', '/') + '）までに終えられます。';
+function todayPlan() {
+  const q = quota(), key = 'plan_' + (user && user.uid); if (!q || !q.rem) return;
+  try { if (localStorage.getItem(key) === today()) return; localStorage.setItem(key, today()); } catch (e) { return; }
+  const box = h('div', { style: 'position:fixed;inset:0;z-index:90;background:rgba(0,0,0,.45);display:grid;place-items:center;padding:20px' });
+  box.append(h('div', { class: 'card stack', style: 'max-width:360px' }, h('b', { text: quotaText(q) }), h('div', { class: 'mini', text: '残り ' + q.rem + ' 語／あと ' + q.days + ' 日' }), h('button', { class: 'btn btn-primary', type: 'button', onclick: () => box.remove() }, 'OK')));
+  document.body.append(box);
+}
 function watchChat() {
   watchRoom();
+  F.getDoc(F.doc(db, 'staff_settings', 'auto')).then(d => { periodEnd = (d.exists() && d.data().periodEnd) || ''; if (tab === 'home') draw(); else chatSync(); }).catch(e => console.warn('settings', e));
   if (!seenHook) { seenHook = true; document.addEventListener('visibilitychange', () => { if (!document.hidden && fab) chatSync(); }); }
   if (unsubQ) unsubQ();
   const ref = isOfficial ? F.query(F.collection(db, 'staff_questions'), F.limit(500)) : F.query(F.collection(db, 'staff_questions'), F.where('uid', '==', user.uid));
   unsubQ = F.onSnapshot(ref, (s) => { S.questions = s.docs.map(d => ({ id: d.id, ...d.data({ serverTimestamps: 'estimate' }) })); chatSync(); }, (e) => console.warn('chat watch failed', e));
 }
 /* 開発者：相手ごとに分けたチャット。左の一覧から選ぶ */
+const inRoom = () => tab === 'qa' && qaUid === '#room';
+/* 開発者から始めるときは、返事だけが入った記録を作る */
+async function startChat(uid, text, img) {
+  if (S.questions.some(q => q.uid === uid)) return sendReply(uid, text, img);
+  const st = S.staff.find(x => x.id === uid) || {}, d = { uid, name: String(st.name || '').slice(0, 40), text: '', state: 'answered', read: false, seen: true, answer: text || IMG_TEXT, replies: [{ text, ...(img ? { img } : {}), at: Math.floor(Date.now() / 1000) }] };
+  const r = await F.addDoc(F.collection(db, 'staff_questions'), { ...d, createdAt: F.serverTimestamp() });
+  if (!S.questions.some(q => q.id === r.id)) S.questions.push({ ...d, id: r.id, createdAt: { seconds: Math.floor(Date.now() / 1000) } });
+}
 function pQA(b) {
-  const threads = h('div', { class: 'threads' }), msgs = h('div', { class: 'msgs' }), title = h('span');
-  const comp = composer(async (text, img) => { await sendReply(qaUid, text, img); });
-  const open = (id) => { if (id !== qaUid) comp.reset(); qaUid = id; chatSync(); };
-  const back = h('button', { class: 'btn btn-ghost btn-sm back', type: 'button', onclick: () => open('') }, '← 一覧');
-  const main = h('div', { class: 'chatmain' }, h('div', { class: 'chathead' }, title, back), msgs, comp), pickMsg = h('div', { class: 'empty pickmsg', text: '一覧から、相手を選んでください。' });
-  const none = empty('スタッフからのメッセージは、まだありません。');
-  const wrap = h('div', { class: 'chatpage' }, threads, main, pickMsg);
-  qaRefresh = () => {
-    const ids = [...new Set(S.questions.map(q => q.uid))], last = (id) => { const m = msgsOf(id); return m[m.length - 1] || { text: '', at: 0 }; };
-    ids.sort((a, z) => last(z).at - last(a).at);
-    if (!ids.includes(qaUid)) qaUid = '';
-    none.hidden = !!ids.length; wrap.hidden = !ids.length; wrap.classList.toggle('opened', !!qaUid);
-    const nameOf = (id) => (S.staff.find(x => x.id === id) || S.questions.find(q => q.uid === id) || {}).name || 'スタッフ';
-    main.hidden = !qaUid; pickMsg.hidden = !!qaUid;
-    if (qaUid) { title.textContent = nameOf(qaUid) + ' さん'; markSeen(qaUid); paintMsgs(msgs, qaUid, true); }
-    threads.replaceChildren(...ids.map(id => { const m = last(id), n = newFromStaff(id);
-      return h('button', { type: 'button', 'aria-pressed': String(id === qaUid), onclick: () => open(id) },
-        h('span', { class: 'th1' }, h('b', { text: nameOf(id) }), h('span', { class: 'mini', text: msgTime(m.at) })),
-        h('span', { class: 'th2' }, h('small', { text: (m.dev ? 'あなた：' : '') + (m.text || IMG_TEXT) }), n ? cnt(n) : null)); }));
+  const dev = isDevView(), threads = h('div', { class: 'threads' }), holder = h('div'), wrap = h('div', { class: 'chatpage' }, threads, holder);
+  let shown = null, msgs = null;
+  const nameOf = (id) => id === '#dev' ? '開発者' : (S.staff.find(x => x.id === id) || S.questions.find(q => q.uid === id) || {}).name || 'スタッフ';
+  const open = (id) => { qaUid = id; chatSync(); };
+  const show = () => {
+    if (shown === qaUid) return; shown = qaUid; msgs = null;
+    if (unsubRoom) { unsubRoom(); unsubRoom = null; }
+    roomRedraw = null; holder.replaceChildren();
+    if (!qaUid) return holder.append(h('div', { class: 'empty pickmsg', text: '一覧から、相手を選んでください。' }));
+    const back = h('button', { class: 'btn btn-ghost btn-sm back', type: 'button', onclick: () => open('') }, '← 一覧');
+    if (qaUid === '#room') { holder.append(back); return pRoom(holder); }
+    const id = qaUid; msgs = h('div', { class: 'msgs' });
+    holder.append(h('div', { class: 'chatmain' }, h('div', { class: 'chathead' }, h('span', { text: nameOf(id) + (dev ? ' さん' : '') }), back), msgs,
+      composer(async (text, img) => { if (dev) await startChat(id, text, img); else await sendQuestion(text, img); chatSync(); })));
   };
-  b.append(wrap, none); setTimeout(() => qaRefresh && chatSync(), 0);
+  qaRefresh = () => {
+    const last = (id) => { const m = msgsOf(id); return m[m.length - 1] || { text: '', at: 0 }; };
+    const ids = dev ? [...new Set([...S.staff.filter(x => x.active && x.id !== user.uid).map(x => x.id), ...S.questions.map(q => q.uid)])].sort((a, z) => last(z).at - last(a).at) : ['#dev'];
+    wrap.classList.toggle('opened', !!qaUid); show();
+    if (msgs) { if (dev) { markSeen(qaUid); paintMsgs(msgs, qaUid, true); } else { markRead(); paintMsgs(msgs, myUid(), false); } }
+    const item = (id, label, small, n) => h('button', { type: 'button', 'aria-pressed': String(id === qaUid), onclick: () => open(id) }, h('span', { class: 'th1' }, h('b', { text: label })), h('span', { class: 'th2' }, h('small', { text: small }), n ? cnt(n) : null));
+    threads.replaceChildren(item('#room', '全員チャット', 'みんなに送る', roomNew()), ...ids.map(id => { const m = last(dev ? id : myUid()); return item(id, nameOf(id), m.at ? (m.text || IMG_TEXT) : 'まだメッセージはありません', dev ? newFromStaff(id) : newForStaff()); }));
+  };
+  b.append(wrap); setTimeout(() => qaRefresh && chatSync(), 0);
 }
 
 /* ---------- タイピング時間（キーを打っている間だけ集計） ---------- */
@@ -822,7 +856,7 @@ function draw() {
   const bar_ = h('div', { class: 'tabs', role: 'tablist' }, tabs().map(([k, l]) => k === '|' ? h('span', { class: 'sepv' }) : h('button', { role: 'tab', 'data-k': k, 'aria-selected': String(tab === k), onclick: async () => { await flush(); tab = k; draw(); } }, l + (k === 'review' && pendCount() ? '（' + pendCount() + '）' : ''))));
   const body = h('div', { class: 'panel' });
   qaRefresh = null;
-  ({ hand: pHand, room: pRoom, home: pHome, entry: pEntry, qa: pQA, pay: pPay, review: pReview, data: pData, people: pPeople, progress: pProgress, time: pTime, payroll: pPayroll })[tab](body);
+  ({ hand: pHand, room: pRoom, home: pHome, entry: pEntry, qa: pQA, pay: pPay, review: (x) => pGroup(x, 'review', [['review', '確認して反映', pReview], ['data', '承認済みの一覧', pData]]), data: pData, people: (x) => pGroup(x, 'people', [['people', '担当', pPeople], ['progress', '進捗', pProgress], ['time', '作業時間', pTime], ['payroll', '分配', pPayroll]]), progress: pProgress, time: pTime, payroll: pPayroll })[tab](body);
   const banner = preview ? h('div', { class: 'banner' }, h('span', { text: 'プレビュー中：' + preview.name + ' さんに見える画面です（入力や変更はできません）' }), h('button', { class: 'btn btn-primary btn-sm', type: 'button', onclick: () => { preview = null; me = realMe; tab = 'people'; draw(); } }, '開発者の画面に戻る')) : null;
   document.body.classList.toggle('fs', tab === 'entry'); document.body.classList.toggle('showprev', prevOn);
   view.replaceChildren(...[banner].filter(Boolean), h('div', { class: 'pgtitle' }, h('p', { class: 'eyebrow' }, preview ? 'スタッフ（プレビュー）' : (isOfficial && !me ? '開発者' : 'スタッフ')), h('h1', { style: 'font-size:24px', text: me ? me.name + ' さん' : 'スタッフ管理' })), bar_, body);
@@ -854,6 +888,8 @@ function pHome(b) {
     h('div', { class: 'card stack' }, liveBadge(), h('div', { class: 'kpis', style: 'grid-template-columns:repeat(2,1fr)' }, h('div', { class: 'kpi' }, h('small', { text: '担当の語数' }), h('b', { text: wordsOf(me) + '語' }))),
       h('p', { class: 'small muted', text: '入力時間は、「データ入力」で文字を打っている間だけ集計されます。8秒以上手が止まると、その間は数えません。' })),
     h('div', { class: 'card stack' }, h('b', { text: '分配' }), (() => { const po = S.payouts.find(p => p.uid === uid); return po ? h('div', { class: 'kpi' }, h('small', { text: 'これまでの分配の合計' }), h('b', { text: yen(po.amount) })) : h('p', { class: 'small muted', text: 'まだ分配がありません。承認された語数に応じて、毎日、自動で計算されます。' }); })())));
+  const qt_ = quota();
+  if (qt_) b.append(h('div', { class: 'notice notice-info', text: (qt_.rem ? quotaText(qt_) : '担当の入力は、すべて終わりました。') + '（今日の入力 ' + qt_.todayN + ' 語）' }));
   const mySets = SET_KEYS.filter(k => rangeOf(me, k));
   if (!mySets.length) return b.append(h('div', { class: 'notice notice-info', text: 'まだ担当の範囲が決まっていません。開発者が割り振ると、ここに出ます。' }));
   b.append(h('div', { class: 'setcards' }, mySets.map(k => { const r = rangeOf(me, k), tot = r.list.length, a2 = inRangeCount(uid, k, 'approved'), pe = inRangeCount(uid, k, 'pending'), rj = inRangeCount(uid, k, 'rejected');
@@ -1260,6 +1296,11 @@ function pPay(b) {
   }
   card.append(h('p', { class: 'small muted', text: '1語の値段は「総額÷全員の担当の語数」です。予想金額は「担当の語数×値段」、最終日は「承認された語数×値段」です。' }));
   b.append(card);
+  const table = (rows) => h('div', { style: 'overflow-x:auto' }, h('table', { style: 'border-collapse:collapse;width:100%;font-size:13px' }, rows.map((r, i) => h('tr', null, r.map(c => h(i ? 'td' : 'th', { style: 'border:1px solid var(--line);padding:6px;text-align:left', text: c }))))));
+  b.append(h('div', { class: 'card stack' }, h('b', { text: '分配のしくみ' }),
+    table([['決まり', '計算'], ['1語の値段', '総額 ÷ 全員の担当の語数'], ['途中の予想金額', '自分の担当の語数 × 値段'], ['担当を渡した', '渡した語のお金も相手に移る'], ['最終日の給料', '承認された語数 × 値段']]),
+    h('div', { class: 'mini', text: '例：総額2,000円、200語（1語10円）。AさんがBさんに20語を渡し、最後に5語できなかった場合' }),
+    table([['', 'Aさん', 'Bさん'], ['最初の担当', '100語・1,000円', '100語・1,000円'], ['20語を渡した後', '80語・800円', '120語・1,200円'], ['最終日', '5語できず 750円', '全部できて 1,200円']])));
 }
 
 
