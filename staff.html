@@ -759,7 +759,7 @@ function chatSync() {
 }
 let seenHook = false;
 /* 終了日までに終えるための、今日の目標。一日を通して同じ数になるように、今日入力した分を足して割る */
-let periodEnd = '';
+let periodEnd = '', periodStart = '';
 function quota() {
   if (!me || me.noPay || preview || !periodEnd) return null;
   const days = Math.round((Date.parse(periodEnd) - Date.parse(today())) / 86400000) + 1; if (!(days > 0)) return null;
@@ -777,7 +777,7 @@ function todayPlan() {
 }
 function watchChat() {
   watchRoom();
-  F.getDoc(F.doc(db, 'staff_settings', 'auto')).then(d => { periodEnd = (d.exists() && d.data().periodEnd) || ''; if (tab === 'home') draw(); else chatSync(); }).catch(e => console.warn('settings', e));
+  F.getDoc(F.doc(db, 'staff_settings', 'auto')).then(d => { periodEnd = (d.exists() && d.data().periodEnd) || ''; periodStart = (d.exists() && d.data().periodStart) || ''; if (tab === 'home') draw(); else chatSync(); }).catch(e => console.warn('settings', e));
   if (!seenHook) { seenHook = true; document.addEventListener('visibilitychange', () => { if (!document.hidden && fab) chatSync(); }); }
   if (unsubQ) unsubQ();
   const ref = isOfficial ? F.query(F.collection(db, 'staff_questions'), F.limit(500)) : F.query(F.collection(db, 'staff_questions'), F.where('uid', '==', user.uid));
@@ -1502,11 +1502,12 @@ function staffSummary(s) {
   const ws = wordsOf(s), count = (st) => SET_KEYS.reduce((a, k) => a + inRangeCount(s.id, k, st), 0), ap = count('approved'), pe = count('pending'), rj = count('rejected');
   const po = S.payouts.find(p => p.uid === s.id), days = S.time.filter(t => t.uid === s.id).sort((a, z) => z.date.localeCompare(a.date)).slice(0, 14);
   const left = periodEnd ? Math.round((Date.parse(periodEnd) - Date.parse(today())) / 86400000) + 1 : 0, need = left > 0 ? Math.ceil((ws - ap - pe) / left) : null;
-  const since = Date.now() / 1000 - 7 * 86400, pace = entriesIn(s.id).filter(e => e.state !== 'rejected' && secs(e.createdAt) > since).length / 7;
-  const late = s.active && !s.admin && !s.noPay && need > 0 && need > pace * 2;
+  /* 始めた日（開始日）から今日までの、1日あたりの入力数（承認待ちを含む） */
+  const passed = periodStart ? Math.round((Date.parse(today()) - Date.parse(periodStart)) / 86400000) + 1 : 0, pace = passed > 0 ? (ap + pe) / passed : 0;
+  const late = passed > 0 && s.active && !s.admin && !s.noPay && need > 0 && need > pace * 2;
   const kpi = (l, v, warn) => h('div', { class: 'kpi' }, h('small', { text: l }), h('b', { text: v, style: warn ? 'color:#c0392b' : '' }));
   return h('div', { class: 'stack' },
-    late ? h('div', { class: 'notice notice-warn', text: '遅れぎみ：1日 ' + need + ' 語必要ですが、最近7日の入力（承認待ちを含む）は1日平均 ' + pace.toFixed(1) + ' 語です。' }) : null,
+    late ? h('div', { class: 'notice notice-warn', text: '遅れぎみ：1日 ' + need + ' 語必要ですが、開始日からの入力（承認待ちを含む）は1日平均 ' + pace.toFixed(1) + ' 語です。' }) : null,
     h('div', { class: 'kpis' }, kpi('予想金額', po ? yen(po.amount) : '—'), kpi('承認／担当', ap + '／' + ws), kpi('承認待ち（未承認）', pe + '語'), kpi('未入力', Math.max(0, ws - ap - pe) + '語'), kpi('1日に必要', need === null ? '—' : need + '語', late)),
     barDual(ap, pe, ws),
     h('div', { class: 'mini', text: '差し戻し ' + rj + '　入力時間 ' + hms(secOf(s.id)) }),
