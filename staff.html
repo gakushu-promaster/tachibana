@@ -1228,7 +1228,7 @@ function pEntry(b) {
     /* 1回目は送り返す。同じ番号でもう一度保存したら、そのまま開発者へ（承認画面に「要注意」が付く） */
     const issues = checkEntry({ ...d, book: cur.book, n: cur.n }), ck = 'chk_' + uid + '_' + eid(cur.book, cur.n);
     if (issues.length && !(mine && String(mine.reason || '').startsWith('自動チェック'))) { let again = false; try { again = localStorage.getItem(ck) === '1'; localStorage.setItem(ck, '1'); } catch (x_) { again = true; }
-      if (!again) { toast('送り返されました。確認してください'); fail('確認してください：' + issues.join('、') + '。直して保存してください。合っている場合は、もう一度「保存」を押すと開発者に送られます。'); return; } }
+      if (!again) { toast('送り返されました。確認してください'); fail('⚠ 要注意：' + issues.join('、') + '（これは自動チェッカーによる自動解析で送り返されました。）直して保存してください。合っている場合は、もう一度「保存」を押すと開発者に送られます。'); return; } }
     saving = true; syncBtn();
     try {
       const id = eid(cur.book, cur.n);
@@ -1252,7 +1252,7 @@ function pEntry(b) {
       h('div', { class: 'stack' },
         h('div', { class: 'card stack', style: 'border-top:5px solid ' + color },
           h('div', { style: 'display:flex;gap:8px;flex-wrap:wrap;align-items:center' }, h('button', { class: 'btn btn-ghost btn-sm prevtoggle', type: 'button', style: 'margin-left:auto;order:8', onclick: (ev) => { prevOn = !prevOn; document.body.classList.toggle('showprev', prevOn); ev.currentTarget.textContent = prevOn ? '実際の画面を閉じる' : '実際の画面を見る'; } }, prevOn ? '実際の画面を閉じる' : '実際の画面を見る'), h('button', { class: 'btn btn-ghost btn-sm', type: 'button', style: 'order:9', onclick: () => { if (document.fullscreenElement) document.exitFullscreen(); else if (document.documentElement.requestFullscreen) document.documentElement.requestFullscreen().catch(() => toast('このブラウザでは、全画面表示にできません')); } }, '全画面表示'), h('button', { class: 'btn btn-ghost btn-sm', type: 'button', onclick: () => go(cur.n - 1) }, '← 前'), numIn, h('span', { class: 'mini', text: '/ ' + fmtNums(r.list) }), h('button', { class: 'btn btn-ghost btn-sm', type: 'button', onclick: () => go(cur.n + 1) }, '次 →'), h('button', { class: 'btn btn-ghost btn-sm', type: 'button', onclick: () => { const nx = nextEmpty(cur.n + 1); nx ? go(nx) : toast('未入力の番号は、ありません'); } }, '次の未入力へ')),
-          mine ? h('div', { style: 'display:flex;gap:8px;align-items:center;flex-wrap:wrap' }, chip(mine.state), mine.state === 'rejected' && mine.reason ? h('span', { class: 'mini', style: 'color:var(--err);font-weight:700', text: '差し戻しの理由：' + mine.reason }) : null, locked ? h('span', { class: 'mini', text: '承認済みのため、直せません' }) : null) : null,
+          mine ? h('div', { style: 'display:flex;gap:8px;align-items:center;flex-wrap:wrap' }, chip(mine.state), mine.state === 'rejected' && mine.reason ? h('span', { class: 'mini', style: 'color:var(--err);font-weight:700', text: String(mine.reason).startsWith('自動チェック') ? '⚠ 要注意：' + String(mine.reason).replace(/^自動チェック：/, '') + '（これは自動チェッカーによる自動解析で送り返されました。）' : '差し戻しの理由：' + mine.reason }) : null, locked ? h('span', { class: 'mini', text: '承認済みのため、直せません' }) : null) : null,
           set.vocab ? h('div', { class: 'notice notice-info', style: 'font-size:15px', text: w ? ('No.' + w.n + '　' + w.w + '　／　' + w.m) : (V[cur.book] ? 'この番号の単語は見つかりません' : '（単語帳を読み込めないため、単語は表示されません）') }) : null,
           h('b', { style: 'font-size:17px', text: set.label.replace('（例文）', '') + '　' + cur.n + '番' }),
           restored ? h('div', { class: 'notice notice-info', style: 'display:flex;gap:10px;align-items:center;justify-content:space-between;flex-wrap:wrap' }, h('span', { text: '書きかけの内容を、元に戻しました。' }), h('button', { class: 'btn btn-ghost btn-sm', type: 'button', onclick: () => { try { localStorage.removeItem(dkey); } catch (e) {} draw(); } }, '破棄する')) : null,
@@ -1505,7 +1505,7 @@ function pReview(b) {
   if (undo.length) b.append(h('div', { class: 'notice notice-warn', style: 'display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap' }, h('span', { text: '直前に反映：' + (undo.length === 1 ? entryTitle(undo[0]) : undo.length + ' 件') }),
     h('button', { class: 'btn btn-ghost btn-sm', type: 'button', onclick: () => { if (confirm(undo.length + ' 件の反映を取り消して、承認待ちに戻します。')) { lastOk = []; unapprove(undo, 'pending', ''); } } }, '取り消す')));
   if (!list.length) return b.append(empty('確認待ちの入力は、ありません。'));
-  const bad = list.filter(e => checkEntry(e).length && !String(e.reason || '').startsWith('自動チェック'));
+  const bad = list.filter(e => checkEntry(e).length);
   if (bad.length) b.append(h('button', { class: 'btn btn-danger btn-sm', type: 'button', onclick: async (ev) => {
     if (!confirm('自動チェックに当たった ' + bad.length + ' 件を、理由を付けてスタッフに送り返します。')) return; ev.target.disabled = true;
     try { for (const e of bad) await decide([e], 'rejected', ('自動チェック：' + checkEntry(e).join('、')).slice(0, 200)); toast(bad.length + ' 件を送り返しました'); } catch (e) { toast(msgOf(e)); } draw();
