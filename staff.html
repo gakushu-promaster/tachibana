@@ -695,7 +695,29 @@ function markSeen(uid) {
   if (!isDevView() || document.hidden) return;
   S.questions.filter(q => q.uid === uid && q.state === 'open' && !q.seen).forEach(q => { q.seen = true; F.updateDoc(F.doc(db, 'staff_questions', q.id), { seen: true }).catch(() => {}); });
 }
-function chatClose() { if (unsubQ) unsubQ(); unsubQ = null; chatOpen = false; qaUid = ''; if (chatBox) chatBox.remove(); chatBox = null; if (fab) fab.remove(); fab = null; qaRefresh = null; }
+/* 全員チャットの新着（この端末で、最後に見た時刻より後の、ほかの人の発言） */
+let unsubRoomW = null, roomRows = [], roomLast = 0, roomSeen = 0;
+const roomKey = () => 'roomSeen_' + user.uid;
+function paintRoom() {
+  if (!user || preview) return;
+  if (tab === 'room' && !document.hidden && roomRows.length) { roomSeen = Math.max(roomSeen, ...roomRows.map(m => secs(m.createdAt))); try { localStorage.setItem(roomKey(), String(roomSeen)); } catch (e) {} }
+  const n = roomRows.filter(m => m.uid !== user.uid && secs(m.createdAt) > roomSeen).length;
+  const t = view.querySelector('.tabs [data-k=room]'); if (t) t.replaceChildren('全員チャット', ...(n ? [cnt(n)] : []));
+}
+function watchRoom() {
+  if (unsubRoomW) unsubRoomW();
+  try { roomSeen = Number(localStorage.getItem(roomKey())) || 0; } catch (e) { roomSeen = 0; }
+  if (!roomSeen) roomSeen = Math.floor(Date.now() / 1000) - 86400;
+  let first = true;
+  unsubRoomW = F.onSnapshot(F.query(F.collection(db, 'staff_chat'), F.orderBy('createdAt', 'desc'), F.limit(60)), (snap) => {
+    roomRows = snap.docs.map(d => d.data({ serverTimestamps: 'estimate' }));
+    const top = roomRows[0];
+    if (!first && top && secs(top.createdAt) > roomLast && top.uid !== user.uid && tab !== 'room') toast('全員チャットに新しいメッセージ：' + (top.dev ? '開発者' : top.name));
+    if (top) roomLast = secs(top.createdAt);
+    first = false; paintRoom();
+  }, (e) => console.warn('room watch failed', e));
+}
+function chatClose() { if (unsubRoomW) unsubRoomW(); unsubRoomW = null; roomRows = []; if (unsubQ) unsubQ(); unsubQ = null; chatOpen = false; qaUid = ''; if (chatBox) chatBox.remove(); chatBox = null; if (fab) fab.remove(); fab = null; qaRefresh = null; }
 /* 右下のチャットマークと、開いている画面をまとめて更新する */
 function chatSync() {
   const dev = isDevView();
@@ -712,10 +734,12 @@ function chatSync() {
   const n = dev ? newFromStaff() : newForStaff(), badge = fab.querySelector('.badge');
   badge.hidden = !n; badge.textContent = n > 99 ? '99+' : String(n); fab.setAttribute('aria-label', (dev ? 'スタッフとのチャット' : '開発者とチャット') + (n ? '（新着' + n + '件）' : ''));
   fab.hidden = chatOpen || (dev && tab === 'qa');
+  paintRoom();
   const qt = view.querySelector('.tabs [data-k=qa]'); if (qt) qt.replaceChildren('チャット', ...(newFromStaff() ? [cnt(newFromStaff())] : []));
 }
 let seenHook = false;
 function watchChat() {
+  watchRoom();
   if (!seenHook) { seenHook = true; document.addEventListener('visibilitychange', () => { if (!document.hidden && fab) chatSync(); }); }
   if (unsubQ) unsubQ();
   const ref = isOfficial ? F.query(F.collection(db, 'staff_questions'), F.limit(500)) : F.query(F.collection(db, 'staff_questions'), F.where('uid', '==', user.uid));
