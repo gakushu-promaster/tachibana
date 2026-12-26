@@ -572,6 +572,7 @@ function redrawSoon(ms = 150) {
   clearTimeout(redrawT);
   redrawT = setTimeout(() => {
     if (busy()) return redrawSoon(1000);
+    if (tab === 'photo' || (tab === 'review' && subTab.review === 'photos')) return;
     const y = window.scrollY, open = [...view.querySelectorAll('details')].map(d => d.open);
     draw();
     view.querySelectorAll('details').forEach((d, i) => { d.open = !!open[i]; });
@@ -627,7 +628,7 @@ async function load() {
   watchChat();
   liveStart();
 }
-const STAFF_TABS = [['home', 'ホーム'], ['entry', 'データ入力'], ['pay', '分配'], ['hand', '担当を渡す']];
+const STAFF_TABS = [['home', 'ホーム'], ['entry', 'データ入力'], ['pay', '分配'], ['hand', '担当を渡す'], ['photo', '写真を送る']];
 const ADMIN_TABS = [['review', '確認・一覧'], ['people', 'スタッフ管理']];
 const tabs = () => preview ? STAFF_TABS : [].concat(me ? STAFF_TABS : [], me && isOfficial ? [['|', '']] : [], isOfficial ? ADMIN_TABS : []);
 /* 開発者の画面は、似たものを1つのタブにまとめて、中で切り替える */
@@ -907,7 +908,7 @@ function startTracking() {
 function draw() {
   const bar_ = h('div', { class: 'tabs', role: 'tablist' }, tabs().map(([k, l]) => k === '|' ? h('span', { class: 'sepv' }) : h('button', { role: 'tab', 'data-k': k, 'aria-selected': String(tab === k), onclick: async () => { await flush(); tab = k; draw(); } }, l + (k === 'review' && pendCount() ? '（' + pendCount() + '）' : ''))));
   const body = h('div', { class: 'panel' });
-  ({ hand: pHand, room: pRoom, home: pHome, entry: pEntry, qa: pQA, pay: pPay, review: (x) => pGroup(x, 'review', [['review', '確認して反映', pReview], ['data', '承認済みの一覧', pData]]), data: pData, people: (x) => { pProgress(x); pTime(x); pPayroll(x); pPeople(x); }, progress: pProgress, time: pTime, payroll: pPayroll })[tab](body);
+  ({ photo: pPhoto, hand: pHand, room: pRoom, home: pHome, entry: pEntry, qa: pQA, pay: pPay, review: (x) => pGroup(x, 'review', [['review', '確認して反映', pReview], ['data', '承認済みの一覧', pData], ['photos', '写真の取り込み', pImport]]), data: pData, people: (x) => { pProgress(x); pTime(x); pPayroll(x); pPeople(x); }, progress: pProgress, time: pTime, payroll: pPayroll })[tab](body);
   const banner = preview ? h('div', { class: 'banner' }, h('span', { text: 'プレビュー中：' + preview.name + ' さんに見える画面です（入力や変更はできません）' }), h('button', { class: 'btn btn-primary btn-sm', type: 'button', onclick: () => { preview = null; me = realMe; tab = 'people'; draw(); } }, '開発者の画面に戻る')) : null;
   document.body.classList.toggle('fs', tab === 'entry'); document.body.classList.toggle('showprev', prevOn);
   view.replaceChildren(...[banner].filter(Boolean), h('div', { class: 'pgtitle' }, h('p', { class: 'eyebrow' }, preview ? 'スタッフ（プレビュー）' : (isOfficial && !me ? '開発者' : 'スタッフ')), h('h1', { style: 'font-size:24px', text: me ? me.name + ' さん' : 'スタッフ管理' })), bar_, body);
@@ -1628,6 +1629,116 @@ function liveCheck(word, full, a, t) {
         : good && av.toLowerCase() === w_ ? fix('「' + good + '」に直す', () => { full.value = f.slice(0, i) + good + rest; a.value = good; }) : null));
   };
   [full, a, t].forEach(x => x.addEventListener('input', run)); run(); return box;
+}
+/* ---------- 教材のページを写真で送る → AIで表にして取り込む ---------- */
+const PHOTO_BOOKS = ['T1900', 'T1200', 'KOBUN'];
+const myPhotos = (q) => F.getDocs(F.query(F.collection(db, 'staff_photos'), ...q)).then(r => r.docs.map(d => ({ id: d.id, ...d.data() })));
+/* 小さい・暗い・ぼやけた写真は受け取らない */
+async function checkPhoto(file) {
+  const bm = await createImageBitmap(file), long = Math.max(bm.width, bm.height);
+  if (long < 1800) return { err: '画質が足りません（長い辺が' + long + '）。カメラの画質を上げて、撮り直してください。' };
+  const draw_ = (size) => { const k = Math.min(1, size / long), c = document.createElement('canvas'); c.width = Math.round(bm.width * k); c.height = Math.round(bm.height * k); c.getContext('2d').drawImage(bm, 0, 0, c.width, c.height); return c; };
+  const c = draw_(800), px = c.getContext('2d').getImageData(0, 0, c.width, c.height).data, W = c.width, g = new Float32Array(px.length / 4);
+  for (let i = 0; i < g.length; i++) g[i] = .3 * px[i * 4] + .6 * px[i * 4 + 1] + .1 * px[i * 4 + 2];
+  let sum = 0, sq = 0, n = 0, light = 0;
+  for (let i = W; i < g.length - W; i++) { const v = 4 * g[i] - g[i - 1] - g[i + 1] - g[i - W] - g[i + W]; sum += v; sq += v * v; n++; light += g[i]; }
+  if (light / n < 70) return { err: '写真が暗すぎます。明るい場所で撮り直してください。' };
+  if (sq / n - (sum / n) ** 2 < 60) return { err: '写真がぼやけています。ピントを合わせて撮り直してください。' };
+  for (const [size, q] of [[2400, .8], [2200, .7], [2000, .65], [1800, .55]]) { const img = draw_(size).toDataURL('image/jpeg', q); if (img.length <= 950000) return { img }; }
+  return { err: '写真が大きすぎます。ページだけが写るように撮り直してください。' };
+}
+function pPhoto(b) {
+  if (preview || !me) return b.append(empty('プレビュー中は、使えません。'));
+  const sets = PHOTO_BOOKS.filter(k => rangeOf(me, k));
+  if (!sets.length) return b.append(empty('写真で送れる単語帳の担当がありません。'));
+  const book = h('select', null, sets.map(k => h('option', { value: k }, SETS[k].label))), from = h('input', { type: 'number', class: 'sm', min: '1' }), to = h('input', { type: 'number', class: 'sm', min: '1' });
+  const info = h('div', { class: 'mini', role: 'alert' }), list = h('div', { class: 'stack' });
+  const file = h('input', { type: 'file', accept: 'image/*', onchange: async () => {
+    const f = file.files[0]; file.value = ''; if (!f) return;
+    const a = parseInt(from.value), z = parseInt(to.value), r = rangeOf(me, book.value);
+    if (!(a >= 1 && z >= a && z - a < 60)) return toast('先に、ページの最初と最後の番号を入れてください。');
+    for (let i = a; i <= z; i++) if (!r.list.includes(i)) return toast(i + '番は、あなたの担当ではありません。');
+    info.textContent = '写真を確認しています…';
+    try {
+      const c = await checkPhoto(f); if (c.err) { info.textContent = '⚠ ' + c.err; return; }
+      await F.addDoc(F.collection(db, 'staff_photos'), { uid: user.uid, name: me.name, book: book.value, from: a, to: z, img: c.img, state: 'sent', createdAt: F.serverTimestamp() });
+      toast('送りました'); cheer(); info.textContent = '送りました。次のページを撮れます。'; from.value = String(z + 1); to.value = String(z + 1 + z - a); load_();
+    } catch (e) { info.textContent = msgOf(e); }
+  } });
+  const load_ = () => myPhotos([F.where('uid', '==', user.uid)]).then(rows => list.replaceChildren(...rows.sort((x, y) => secs(y.createdAt) - secs(x.createdAt)).slice(0, 30).map(x => h('div', { class: 'row mini', text: SETS[x.book].label + ' ' + x.from + '〜' + x.to + '番　' + (x.state === 'done' ? '取り込みずみ' : x.state === 'rejected' ? '撮り直してください：' + x.reason : '開発者の確認待ち') })))).catch(e => list.replaceChildren(empty(msgOf(e))));
+  b.append(h('div', { class: 'card stack' }, h('b', { text: 'ページの写真を送る（1ページずつ）' }), h('label', { class: 'mini' }, '単語帳 ', book), h('label', { class: 'mini' }, '最初の番号 ', from), h('label', { class: 'mini' }, '最後の番号 ', to),
+    h('label', { class: 'mini' }, 'ページ全体を、まっすぐ、明るい場所で撮ってください。', file), info), list);
+  load_();
+}
+/* 追加ソフトなしで、圧縮ファイル（zip・無圧縮）を作る */
+function zipOf(files) {
+  const T = Array.from({ length: 256 }, (_, n) => { for (let i = 0; i < 8; i++) n = n & 1 ? 0xEDB88320 ^ (n >>> 1) : n >>> 1; return n >>> 0; });
+  const crc = (d) => { let c = ~0; for (const x of d) c = T[(c ^ x) & 255] ^ (c >>> 8); return ~c >>> 0; };
+  const le = (...v) => new Uint8Array(v.flatMap(([n, len]) => Array.from({ length: len }, (_, i) => (n >>> (8 * i)) & 255)));
+  const body = [], dir = []; let off = 0;
+  files.forEach(([name, data]) => {
+    const nm = new TextEncoder().encode(name), common = [[20, 2], [0x800, 2], [0, 2], [0, 4], [crc(data), 4], [data.length, 4], [data.length, 4], [nm.length, 2], [0, 2]];
+    body.push(le([0x04034b50, 4], ...common), nm, data);
+    dir.push(le([0x02014b50, 4], [20, 2], ...common, [0, 2], [0, 2], [0, 2], [0, 4], [off, 4]), nm);
+    off += 30 + nm.length + data.length;
+  });
+  const size = dir.reduce((a, x) => a + x.length, 0);
+  return new Blob([...body, ...dir, le([0x06054b50, 4], [0, 4], [files.length, 2], [files.length, 2], [size, 4], [off, 4], [0, 2])], { type: 'application/zip' });
+}
+const promptOf = (rows) => '添付の画像は単語帳のページです。各画像の番号の範囲は次のとおりです。\n' + rows.map(x => x.file + '：' + SETS[x.book].label + ' ' + x.from + '〜' + x.to + '番').join('\n')
+  + '\n\n画像に書かれている例文と日本語訳を、そのまま書き写してください。出力は、タブ区切りの表だけをコードブロックで出してください。見出し行は不要です。\n列：番号 / 例文 / 日本語訳 / 要確認\n・例文の中の見出し語（赤字や下線の部分）は、語尾の s や ed まで含めて [ ] で囲む。\n・日本語訳の中の対応する部分も [ ] で囲む。\n・1つの番号に例文が複数ある場合（古文単語）は、同じ番号で行を分ける。\n・読めない所は推測せず、要確認の列に理由を書く。\n・単語帳ごとに、表を分ける。';
+function parseRows(book, text) {
+  const by = new Map(), bad = [], cut = (x) => (String(x).match(/\[([^\]]+)\]/) || [])[1] || '', bare = (x) => String(x).replace(/[\[\]]/g, '');
+  text.split('\n').forEach(line => {
+    const c = (line.includes('\t') ? line.split('\t') : line.replace(/^\s*\||\|\s*$/g, '').split('|')).map(x => x.trim()); const n = parseInt(c[0]); if (!n || c.length < 3) return;
+    const a = cut(c[1]), t = endJa(bare(c[2])), hl = cut(c[2]);
+    const ex = book === 'KOBUN' ? { s: bare(c[1]), a, t, hl, src: '', m: 0 } : { s: endEn(c[1].replace(/\[[^\]]+\]/, '____').replace(/[\[\]]/g, '')), a, t, hl };
+    const w = [!a && '[ ] がありません', c[3] && 'AI：' + c[3]].filter(Boolean);
+    if (!by.has(n)) by.set(n, { n, d: ex, warns: w }); else if (book === 'KOBUN') { const x = by.get(n); x.d.more = [...(x.d.more || []), ex].slice(0, 2); x.warns.push(...w); }
+  });
+  return [...by.values()].map(x => ({ ...x, warns: [...x.warns, ...checkEntry({ book, n: x.n, ...x.d })] }));
+}
+function pImport(b) {
+  const box = h('div', { class: 'card stack' }, h('b', { text: '① 写真を受け取る' })), thumbs = h('div', { style: 'display:flex;flex-wrap:wrap;gap:12px' });
+  let photos = [];
+  const download = () => {
+    const rows = photos.slice(0, 10).map(x => ({ ...x, file: x.book + '_' + x.from + '-' + x.to + '_' + x.id.slice(0, 6) + '.jpg' }));
+    if (!rows.length) return toast('写真がありません。');
+    const a = document.createElement('a'); a.href = URL.createObjectURL(zipOf([['prompt.txt', new TextEncoder().encode(promptOf(rows))], ...rows.map(x => [x.file, Uint8Array.from(atob(x.img.split(',')[1]), ch => ch.charCodeAt(0))])])); a.download = 'photos ' + today() + '.zip'; a.click();
+  };
+  const copy = () => navigator.clipboard.writeText(promptOf(photos.slice(0, 10).map(x => ({ ...x, file: x.book + '_' + x.from + '-' + x.to + '_' + x.id.slice(0, 6) + '.jpg' })))).then(() => toast('プロンプトをコピーしました'));
+  const load_ = () => myPhotos([F.where('state', '==', 'sent'), F.limit(40)]).then(rows => {
+    photos = rows.sort((x, y) => secs(x.createdAt) - secs(y.createdAt));
+    thumbs.replaceChildren(...(photos.length ? photos.map(x => h('div', { class: 'stack', style: 'width:150px' }, h('button', { class: 'pic', type: 'button', onclick: () => zoom(x.img) }, h('img', { src: okImg(x.img) ? x.img : '', alt: 'ページの写真', style: 'width:100%' })), h('div', { class: 'mini', text: x.name + '　' + SETS[x.book].label + ' ' + x.from + '〜' + x.to }),
+      h('button', { class: 'btn btn-ghost btn-sm', type: 'button', onclick: async () => { const why = prompt('撮り直してもらう理由', 'ページの一部が切れています'); if (why === null) return; await F.updateDoc(F.doc(db, 'staff_photos', x.id), { state: 'rejected', reason: why.slice(0, 100), img: '' }); load_(); } }, '撮り直し'))) : [empty('届いている写真はありません。')]));
+  }).catch(e => thumbs.replaceChildren(empty(msgOf(e))));
+  box.append(thumbs, h('div', { class: 'acts' }, h('button', { class: 'btn btn-primary btn-sm', type: 'button', onclick: download }, '圧縮ファイルを受け取る（古い順に10枚）'), h('button', { class: 'btn btn-ghost btn-sm', type: 'button', onclick: copy }, 'プロンプトをコピー')));
+  const book = h('select', null, PHOTO_BOOKS.map(k => h('option', { value: k }, SETS[k].label))), area = h('textarea', { rows: '8', style: 'width:100%;font-size:16px', placeholder: 'AIが出した表を、ここに貼り付け' }), out = h('div', { class: 'stack' });
+  const check = () => {
+    const rows = parseRows(book.value, area.value), ph = photos.filter(x => x.book === book.value);
+    const items = rows.map(x => { const owner = S.staff.find(s_ => s_.active && (rangeOf(s_, book.value) || { list: [] }).list.includes(x.n)), from = ph.find(q => x.n >= q.from && x.n <= q.to), old = S.entries[eid(book.value, x.n)];
+      const skip = old && old.state === 'approved' ? '反映ずみなので飛ばします' : !from && !owner ? '担当者も写真もないので飛ばします' : '';
+      return { ...x, old, uid: from ? from.uid : owner && owner.id, skip }; });
+    const good = items.filter(x => !x.skip), missing = ph.flatMap(q => Array.from({ length: q.to - q.from + 1 }, (_, i) => q.from + i)).filter(n => !rows.some(r => r.n === n));
+    const reflect = async (btn) => {
+      if (!good.length || !confirm(good.length + ' 語をアプリに反映します。写真と見比べましたか？')) return; btn.disabled = true;
+      try {
+        const done = [];
+        for (const x of good) { const id = eid(book.value, x.n), d = { ...x.d, state: 'pending', checked: true };
+          if (x.old) await F.updateDoc(F.doc(db, 'staff_entries', id), d); else await F.setDoc(F.doc(db, 'staff_entries', id), { uid: x.uid, book: book.value, n: x.n, ...d, createdAt: F.serverTimestamp() });
+          S.entries[id] = { id, uid: x.uid, book: book.value, n: x.n, ...d }; done.push(S.entries[id]); }
+        await decide(done, 'approved');
+        /* 番号がすべて反映された写真は、片づける */
+        for (const q of ph) if (Array.from({ length: q.to - q.from + 1 }, (_, i) => S.entries[eid(q.book, q.from + i)]).every(e => e && e.state === 'approved')) await F.updateDoc(F.doc(db, 'staff_photos', q.id), { state: 'done', img: '' });
+        toast(done.length + ' 語を反映しました'); area.value = ''; out.replaceChildren(); load_();
+      } catch (e) { toast(msgOf(e)); btn.disabled = false; }
+    };
+    out.replaceChildren(h('b', { text: rows.length + ' 語を読み取りました（反映できるのは ' + good.length + ' 語）' }), missing.length ? h('div', { class: 'notice notice-warn', text: '写真にあるのに表にない番号：' + missing.slice(0, 40).join('、') }) : null,
+      tableOf([['番号', '例文', '訳', '注意'], ...items.map(x => [x.n, x.d.a ? x.d.s + '　［' + x.d.a + '］' : x.d.s, x.d.t, [x.skip, ...x.warns].filter(Boolean).join('、')])]),
+      h('button', { class: 'btn btn-primary', type: 'button', onclick: (ev) => reflect(ev.target) }, '確認した ' + good.length + ' 語を反映'));
+  };
+  b.append(box, h('div', { class: 'card stack' }, h('b', { text: '② AIの表を取り込む' }), h('label', { class: 'mini' }, '単語帳 ', book), area, h('button', { class: 'btn btn-primary btn-sm', type: 'button', onclick: check }, '内容を確かめる'), out));
+  load_();
 }
 function pReview(b) {
   hoReview(b);
