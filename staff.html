@@ -584,15 +584,16 @@ async function autoReturn() {
 }
 function liveStart() {
   liveStop();
+  liveSubs.push(F.onSnapshot(F.collection(db, 'staff_progress'), (snap) => { progress = snap.docs.map(d => ({ id: d.id, ...d.data() })); redrawSoon(); }, (e) => console.warn('progress', e)));
   const C = (n) => F.collection(db, n), mine = (n) => F.query(C(n), F.where('uid', '==', user.uid));
   const data = (d) => ({ id: d.id, ...d.data({ serverTimestamps: 'estimate' }) });
   const watch = (ref, apply) => liveSubs.push(F.onSnapshot(ref, (snap) => { apply(snap); redrawSoon(); }, (e) => console.warn('live watch failed', e)));
-  watch(isOfficial ? F.query(C('staff_entries'), F.limit(6000)) : mine('staff_entries'), (snap) => { S.entries = Object.fromEntries(snap.docs.map(d => [d.id, data(d)])); autoReturn(); });
+  watch(isOfficial ? F.query(C('staff_entries'), F.limit(6000)) : mine('staff_entries'), (snap) => { S.entries = Object.fromEntries(snap.docs.map(d => [d.id, data(d)])); autoReturn(); writeStats(); });
   watch(isOfficial ? C('staff_payouts') : mine('staff_payouts'), (snap) => { S.payouts = snap.docs.map(data); });
   if (isOfficial) {
-    watch(C('staff'), (snap) => { S.staff = snap.docs.map(data); const m = realMe && S.staff.find(x => x.id === realMe.id); if (m) { Object.assign(realMe, m); if (!preview && me) Object.assign(me, m); } });
+    watch(C('staff'), (snap) => { S.staff = snap.docs.map(data); const m = realMe && S.staff.find(x => x.id === realMe.id); if (m) { Object.assign(realMe, m); if (!preview && me) Object.assign(me, m); } writeStats(); });
     watch(C('staff_time'), (snap) => { S.time = snap.docs.map(data); });
-  } else watch(F.doc(db, 'staff', user.uid), (d) => { if (d.exists()) Object.assign(me, d.data()); });
+  } else watch(F.doc(db, 'staff', user.uid), (d) => { if (d.exists()) Object.assign(me, d.data()); writeStats(); });
   watch(isOfficial ? C('staff_handover') : F.query(C('staff_handover'), F.where('to', '==', user.uid)), () => {});
 }
 async function load() {
@@ -899,7 +900,7 @@ function startTracking() {
 function draw() {
   const bar_ = h('div', { class: 'tabs', role: 'tablist' }, tabs().map(([k, l]) => k === '|' ? h('span', { class: 'sepv' }) : h('button', { role: 'tab', 'data-k': k, 'aria-selected': String(tab === k), onclick: async () => { await flush(); tab = k; draw(); } }, l + (k === 'review' && pendCount() ? '（' + pendCount() + '）' : ''))));
   const body = h('div', { class: 'panel' });
-  ({ photo: pPhoto, hand: pHand, room: pRoom, home: pHome, entry: pEntry, qa: pQA, pay: pPay, review: (x) => pGroup(x, 'review', [['review', '確認して反映', pReview], ['data', '承認済みの一覧', pData], ['photos', '写真の取り込み', pImport]]), data: pData, people: (x) => { pProgress(x); pTime(x); pPayroll(x); pPeople(x); }, progress: pProgress, time: pTime, payroll: pPayroll })[tab](body);
+  ({ photo: pPhoto, hand: pHand, room: pRoom, home: pHome, entry: pEntry, qa: pQA, pay: pPay, review: (x) => pGroup(x, 'review', [['review', '確認して反映', pReview], ['data', '承認済みの一覧', pData], ['photos', '写真の取り込み', pImport]]), data: pData, people: (x) => { x.append(progressCard()); pProgress(x); pTime(x); pPayroll(x); pPeople(x); }, progress: pProgress, time: pTime, payroll: pPayroll })[tab](body);
   const banner = preview ? h('div', { class: 'banner' }, h('span', { text: 'プレビュー中：' + preview.name + ' さんに見える画面です（入力や変更はできません）' }), h('button', { class: 'btn btn-primary btn-sm', type: 'button', onclick: () => { preview = null; me = realMe; tab = 'people'; draw(); } }, '開発者の画面に戻る')) : null;
   document.body.classList.toggle('fs', tab === 'entry'); document.body.classList.toggle('showprev', prevOn);
   view.replaceChildren(...[banner].filter(Boolean), h('div', { class: 'pgtitle' }, h('p', { class: 'eyebrow' }, preview ? 'スタッフ（プレビュー）' : (isOfficial && !me ? '開発者' : 'スタッフ')), h('h1', { style: 'font-size:24px', text: me ? me.name + ' さん' : 'スタッフ管理' })), bar_, body);
@@ -931,6 +932,7 @@ function pHome(b) {
     h('div', { class: 'card stack' }, liveBadge(), h('div', { class: 'kpis', style: 'grid-template-columns:repeat(2,1fr)' }, h('div', { class: 'kpi' }, h('small', { text: '担当の語数' }), h('b', { text: wordsOf(me) + '語' }))),
       h('p', { class: 'small muted', text: '入力時間は、「データ入力」で文字を打っている間だけ集計されます。8秒以上手が止まると、その間は数えません。' })),
     h('div', { class: 'card stack' }, h('b', { text: '分配' }), (() => { const po = S.payouts.find(p => p.uid === uid); return po ? h('div', { class: 'kpi' }, h('small', { text: 'これまでの分配の合計' }), h('b', { text: yen(po.amount) })) : h('p', { class: 'small muted', text: 'まだ分配がありません。承認された語数に応じて、毎日、自動で計算されます。' }); })())));
+  b.append(progressCard());
   const qt_ = quota();
   if (qt_) b.append(h('div', { class: 'notice notice-info', text: (qt_.rem ? quotaText(qt_) : '担当の入力は、すべて終わりました。') + '（今日の入力 ' + qt_.todayN + ' 語）' }));
   const mySets = SET_KEYS.filter(k => rangeOf(me, k));
@@ -1714,6 +1716,36 @@ function pImport(b) {
   };
   b.append(box, h('div', { class: 'card stack' }, h('b', { text: '② AIの表を取り込む' }), h('label', { class: 'mini' }, '単語帳 ', book), area, h('button', { class: 'btn btn-primary btn-sm', type: 'button', onclick: check }, '内容を確かめる'), out));
   load_();
+}
+/* ---------- 全体の進み具合（人ごとに色分け） ---------- */
+const PERSON_COLORS = ['#2f6b4f', '#4a7bb7', '#c98a2b', '#8a6bb0', '#c0625a', '#3f8f94', '#8d8a3c', '#b0628a', '#6b7280', '#a5673f'];
+/* 1人1件（staff_progress）。本人が送った瞬間に本人が書き、承認したときは開発者の画面が書く */
+let progress = []; const progressSent = {};
+function countOf(x) {
+  let total = 0, done = 0, wait = 0;
+  SET_KEYS.forEach(k => { const r = rangeOf(x, k); if (r) r.list.forEach(n => { total++; const e = S.entries[eid(k, n)]; if (e && e.state === 'approved') done++; else if (e && e.state === 'pending') wait++; }); });
+  return { name: String(x.name || '').slice(0, 40), total, done, wait };
+}
+function writeStats() {
+  if (preview) return;
+  const list = isOfficial ? S.staff.filter(x => (x.active || x.retired) && !x.admin && !x.noPay) : me && !me.noPay && !me.admin ? [me] : [];
+  list.forEach(x => {
+    const id = isOfficial ? x.id : user.uid, v = countOf(x), j = JSON.stringify(v);
+    if (j === progressSent[id]) return; progressSent[id] = j;
+    F.setDoc(F.doc(db, 'staff_progress', id), v).catch(() => { delete progressSent[id]; });
+  });
+}
+function progressCard() {
+  const rows = [...progress].sort((a, z) => String(a.id).localeCompare(z.id)), sum = (k) => rows.reduce((a, x) => a + (x[k] || 0), 0), total = sum('total');
+  const card = h('div', { class: 'card stack' }, h('b', { text: '全体の進み具合' }));
+  if (!total) { card.append(h('div', { class: 'mini', text: 'まだ記録がありません。' })); return card; }
+  const pc = (n) => (Math.round(n / total * 1000) / 10) + '%', color = (i) => PERSON_COLORS[i % PERSON_COLORS.length];
+  const part = (x, i, k, op) => h('span', { title: x.name + ' ' + x[k] + '語', style: 'width:' + (x[k] / total * 100) + '%;background:' + color(i) + ';opacity:' + op + ';transition:width .5s' });
+  card.append(h('div', { class: 'mini', text: '承認済み ' + sum('done') + '　承認待ち ' + sum('wait') + '　／　' + total + ' 語' }),
+    h('div', { role: 'img', 'aria-label': '全体の' + pc(sum('done')) + 'が承認済み', style: 'display:flex;height:12px;border-radius:99px;overflow:hidden;background:var(--line)' }, rows.map((x, i) => part(x, i, 'done', 1)), rows.map((x, i) => part(x, i, 'wait', .4))),
+    h('div', { style: 'display:flex;flex-wrap:wrap;gap:8px 18px' }, rows.map((x, i) => h('span', { class: 'mini', style: 'display:inline-flex;align-items:center;gap:6px' }, h('span', { style: 'width:10px;height:10px;border-radius:3px;background:' + color(i) }), x.name + ' ' + x.done + '語' + (x.wait ? '＋待ち' + x.wait : '') + '（' + pc(x.done + (x.wait || 0)) + '）'))),
+    h('div', { class: 'mini', text: '濃い色＝承認済み　薄い色＝承認待ち' }));
+  return card;
 }
 function pReview(b) {
   hoReview(b);
