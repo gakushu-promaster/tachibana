@@ -1359,7 +1359,7 @@ function pPay(b) {
   b.append(card);
   const table = (rows) => h('div', { style: 'overflow-x:auto' }, h('table', { style: 'border-collapse:collapse;width:100%;font-size:13px' }, rows.map((r, i) => h('tr', null, r.map(c => h(i ? 'td' : 'th', { style: 'border:1px solid var(--line);padding:6px;text-align:left', text: c }))))));
   b.append(h('div', { class: 'card stack' }, h('b', { text: '分配のしくみ' }),
-    table([['決まり', '計算'], ['1語の値段', '総額 ÷ 全員の担当の語数'], ['途中の予想金額', '自分の担当の語数 × 値段'], ['担当を渡した', '渡した語のお金も相手に移る'], ['最終日の給料', '承認された語数 × 値段']]),
+    table([['決まり', '計算'], ['1語の値段', '総額 ÷ 全員の担当の語数'], ['途中の予想金額', '自分の担当の語数 × 値段'], ['担当を渡した', '渡した語のお金も相手に移る'], ['最終日の給料', '承認された語数 × 値段'], ['写真で入力した語', 'その語だけ7割（1067語：入力1000円／写真700円）']]),
     h('div', { class: 'mini', text: '例：総額2,000円、200語（1語10円）。AさんがBさんに20語を渡し、最後に5語できなかった場合' }),
     table([['', 'Aさん', 'Bさん'], ['最初の担当', '100語・1,000円', '100語・1,000円'], ['20語を渡した後', '80語・800円', '120語・1,200円'], ['最終日', '5語できず 750円', '全部できて 1,200円']])));
 }
@@ -1597,7 +1597,7 @@ function gameCard() {
 let bossSent = '';
 function writeBoss() {
   if (!isOfficial || preview) return;
-  let total = 0, done = 0; S.staff.filter(x => x.active && !x.admin && !x.noPay).forEach(x => SET_KEYS.forEach(k => { const r = rangeOf(x, k); if (r) { total += r.list.length; r.list.forEach(n => { const e = S.entries[eid(k, n)]; if (e && e.state === 'approved') done++; }); } }));
+  let total = 0, done = 0; S.staff.filter(x => (x.active || x.retired) && !x.admin && !x.noPay).forEach(x => SET_KEYS.forEach(k => { const r = rangeOf(x, k); if (r) { total += r.list.length; r.list.forEach(n => { const e = S.entries[eid(k, n)]; if (e && e.state === 'approved') done++; }); } }));
   const v = total + '/' + done; if (!total || v === bossSent) return; bossSent = v;
   F.setDoc(F.doc(db, 'staff_settings', 'boss'), { total, done }).catch(() => { bossSent = ''; });
 }
@@ -1660,6 +1660,7 @@ function pPhoto(b) {
     for (let i = a; i <= z; i++) if (!r.list.includes(i)) return toast(i + '番は、あなたの担当ではありません。');
     info.textContent = '写真を確認しています…';
     try {
+      if (!S.entries || !Object.values(S.entries).some(e => e.uid === myUid() && e.via === 'photo')) { if (!confirm('写真で入力した語は、7割の計算になります（1067語分なら、入力1000円・写真700円）。写真で送りますか？')) { info.textContent = ''; return; } }
       const c = await checkPhoto(f); if (c.err) { info.textContent = '⚠ ' + c.err; return; }
       await F.addDoc(F.collection(db, 'staff_photos'), { uid: user.uid, name: me.name, book: book.value, from: a, to: z, img: c.img, state: 'sent', createdAt: F.serverTimestamp() });
       toast('送りました'); cheer(); info.textContent = '送りました。次のページを撮れます。'; from.value = String(z + 1); to.value = String(z + 1 + z - a); load_();
@@ -1670,30 +1671,35 @@ function pPhoto(b) {
     h('label', { class: 'mini' }, 'ページ全体を、まっすぐ、明るい場所で撮ってください。', file), info), list);
   load_();
 }
-/* 追加ソフトなしで、圧縮ファイル（zip・無圧縮）を作る */
-function zipOf(files) {
-  const T = Array.from({ length: 256 }, (_, n) => { for (let i = 0; i < 8; i++) n = n & 1 ? 0xEDB88320 ^ (n >>> 1) : n >>> 1; return n >>> 0; });
-  const crc = (d) => { let c = ~0; for (const x of d) c = T[(c ^ x) & 255] ^ (c >>> 8); return ~c >>> 0; };
-  const le = (...v) => new Uint8Array(v.flatMap(([n, len]) => Array.from({ length: len }, (_, i) => (n >>> (8 * i)) & 255)));
-  const body = [], dir = []; let off = 0;
-  files.forEach(([name, data]) => {
-    const nm = new TextEncoder().encode(name), common = [[20, 2], [0x800, 2], [0, 2], [0, 4], [crc(data), 4], [data.length, 4], [data.length, 4], [nm.length, 2], [0, 2]];
-    body.push(le([0x04034b50, 4], ...common), nm, data);
-    dir.push(le([0x02014b50, 4], [20, 2], ...common, [0, 2], [0, 2], [0, 2], [0, 4], [off, 4]), nm);
-    off += 30 + nm.length + data.length;
-  });
-  const size = dir.reduce((a, x) => a + x.length, 0);
-  return new Blob([...body, ...dir, le([0x06054b50, 4], [0, 4], [files.length, 2], [files.length, 2], [size, 4], [off, 4], [0, 2])], { type: 'application/zip' });
+/* 追加ソフトなしで、写真を1つのPDFにまとめる（1ページに1枚。AIに渡しやすい） */
+async function pdfOf(rows) {
+  const enc = (t) => new TextEncoder().encode(t), parts = [enc('%PDF-1.4\n')], offs = [];
+  let len = parts[0].length;
+  const put = (x) => { const u = typeof x === 'string' ? enc(x) : x; parts.push(u); len += u.length; };
+  const obj = (n, head, stream) => { offs[n] = len; put(n + ' 0 obj\n' + head + '\n'); if (stream) { put('stream\n'); put(stream); put('\nendstream\n'); } put('endobj\n'); };
+  obj(1, '<< /Type /Catalog /Pages 2 0 R >>');
+  obj(2, '<< /Type /Pages /Count ' + rows.length + ' /Kids [' + rows.map((_, i) => (3 + i * 3) + ' 0 R').join(' ') + '] >>');
+  for (let i = 0; i < rows.length; i++) {
+    const jpg = Uint8Array.from(atob(rows[i].img.split(',')[1]), ch => ch.charCodeAt(0)), bm = await createImageBitmap(new Blob([jpg], { type: 'image/jpeg' }));
+    const n = 3 + i * 3, W = 595, H = Math.round(W * bm.height / bm.width), draw_ = 'q ' + W + ' 0 0 ' + H + ' 0 0 cm /I Do Q';
+    obj(n, '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ' + W + ' ' + H + '] /Contents ' + (n + 1) + ' 0 R /Resources << /XObject << /I ' + (n + 2) + ' 0 R >> >> >>');
+    obj(n + 1, '<< /Length ' + draw_.length + ' >>', draw_);
+    obj(n + 2, '<< /Type /XObject /Subtype /Image /Width ' + bm.width + ' /Height ' + bm.height + ' /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ' + jpg.length + ' >>', jpg);
+  }
+  const at = len, total = 3 + rows.length * 3;
+  put('xref\n0 ' + total + '\n0000000000 65535 f \n' + offs.slice(1).map(o => String(o).padStart(10, '0') + ' 00000 n \n').join('') + 'trailer\n<< /Size ' + total + ' /Root 1 0 R >>\nstartxref\n' + at + '\n%%EOF\n');
+  return new Blob(parts, { type: 'application/pdf' });
 }
-const promptOf = (rows) => '添付の画像は単語帳のページです。各画像の番号の範囲は次のとおりです。\n' + rows.map(x => x.file + '：' + SETS[x.book].label + ' ' + x.from + '〜' + x.to + '番').join('\n')
-  + '\n\n画像に書かれている例文と日本語訳を、そのまま書き写してください。出力は、タブ区切りの表だけをコードブロックで出してください。見出し行は不要です。\n列：番号 / 例文 / 日本語訳 / 要確認\n・例文の中の見出し語（赤字や下線の部分）は、語尾の s や ed まで含めて [ ] で囲む。\n・日本語訳の中の対応する部分も [ ] で囲む。\n・1つの番号に例文が複数ある場合（古文単語）は、同じ番号で行を分ける。\n・読めない所は推測せず、要確認の列に理由を書く。\n・単語帳ごとに、表を分ける。';
+const promptOf = (rows) => '添付のPDFは単語帳のページの写真です（1ページに1枚）。各ページの番号の範囲は次のとおりです。\n' + rows.map((x, i) => (i + 1) + 'ページ目：' + SETS[x.book].label + ' ' + x.from + '〜' + x.to + '番').join('\n')
+  + '\n\n画像に書かれている例文と日本語訳を、そのまま書き写してください。出力は、タブ区切りの表だけをコードブロックで出してください。見出し行は不要です。\n列：番号 / 例文 / 日本語訳 / 出典 / 要確認\n・番号は、ページに印刷されている単語の番号を必ず入れる。\n・出典が書かれている例文は、出典の列にそのまま書き写す。なければ空欄。\n・日本語訳の最後に「。」がないものもある。画像をよく見て、もともと無いのか読み落としかを確かめる。文なのに無い場合は「。」を付けて、要確認に「。を追加」と書く。\n・例文の中の見出し語（赤字や下線の部分）は、語尾の s や ed まで含めて [ ] で囲む。\n・日本語訳の中の対応する部分も [ ] で囲む。\n・1つの番号に例文が複数ある場合（古文単語）は、同じ番号で行を分ける。\n・読めない所は推測せず、要確認の列に理由を書く。\n・単語帳ごとに、表を分ける。';
 function parseRows(book, text) {
   const by = new Map(), bad = [], cut = (x) => (String(x).match(/\[([^\]]+)\]/) || [])[1] || '', bare = (x) => String(x).replace(/[\[\]]/g, '');
   text.split('\n').forEach(line => {
     const c = (line.includes('\t') ? line.split('\t') : line.replace(/^\s*\||\|\s*$/g, '').split('|')).map(x => x.trim()); const n = parseInt(c[0]); if (!n || c.length < 3) return;
     const a = cut(c[1]), t = endJa(bare(c[2])), hl = cut(c[2]);
-    const ex = book === 'KOBUN' ? { s: bare(c[1]), a, t, hl, src: '', m: 0 } : { s: endEn(c[1].replace(/\[[^\]]+\]/, '____').replace(/[\[\]]/g, '')), a, t, hl };
-    const w = [!a && '[ ] がありません', c[3] && 'AI：' + c[3]].filter(Boolean);
+    const src = String(c[3] || '').slice(0, 60);
+    const ex = book === 'KOBUN' ? { s: bare(c[1]), a, t, hl, src, m: 0 } : { s: endEn(c[1].replace(/\[[^\]]+\]/, '____').replace(/[\[\]]/g, '')), a, t, hl, src };
+    const w = [!a && '[ ] がありません', c[4] && 'AI：' + c[4]].filter(Boolean);
     if (!by.has(n)) by.set(n, { n, d: ex, warns: w }); else if (book === 'KOBUN') { const x = by.get(n); x.d.more = [...(x.d.more || []), ex].slice(0, 2); x.warns.push(...w); }
   });
   return [...by.values()].map(x => ({ ...x, warns: [...x.warns, ...checkEntry({ book, n: x.n, ...x.d })] }));
@@ -1701,18 +1707,18 @@ function parseRows(book, text) {
 function pImport(b) {
   const box = h('div', { class: 'card stack' }, h('b', { text: '① 写真を受け取る' })), thumbs = h('div', { style: 'display:flex;flex-wrap:wrap;gap:12px' });
   let photos = [];
-  const download = () => {
-    const rows = photos.slice(0, 10).map(x => ({ ...x, file: x.book + '_' + x.from + '-' + x.to + '_' + x.id.slice(0, 6) + '.jpg' }));
+  const download = async () => {
+    const rows = photos.slice(0, 10);
     if (!rows.length) return toast('写真がありません。');
-    const a = document.createElement('a'); a.href = URL.createObjectURL(zipOf([['prompt.txt', new TextEncoder().encode(promptOf(rows))], ...rows.map(x => [x.file, Uint8Array.from(atob(x.img.split(',')[1]), ch => ch.charCodeAt(0))])])); a.download = 'photos ' + today() + '.zip'; a.click();
+    try { const a = document.createElement('a'); a.href = URL.createObjectURL(await pdfOf(rows)); a.download = 'photos ' + today() + '.pdf'; a.click(); } catch (e) { toast('PDFを作れませんでした。'); }
   };
-  const copy = () => navigator.clipboard.writeText(promptOf(photos.slice(0, 10).map(x => ({ ...x, file: x.book + '_' + x.from + '-' + x.to + '_' + x.id.slice(0, 6) + '.jpg' })))).then(() => toast('プロンプトをコピーしました'));
+  const copy = () => navigator.clipboard.writeText(promptOf(photos.slice(0, 10))).then(() => toast('プロンプトをコピーしました'));
   const load_ = () => myPhotos([F.where('state', '==', 'sent'), F.limit(40)]).then(rows => {
     photos = rows.sort((x, y) => secs(x.createdAt) - secs(y.createdAt));
     thumbs.replaceChildren(...(photos.length ? photos.map(x => h('div', { class: 'stack', style: 'width:150px' }, h('button', { class: 'pic', type: 'button', onclick: () => zoom(x.img) }, h('img', { src: okImg(x.img) ? x.img : '', alt: 'ページの写真', style: 'width:100%' })), h('div', { class: 'mini', text: x.name + '　' + SETS[x.book].label + ' ' + x.from + '〜' + x.to }),
       h('button', { class: 'btn btn-ghost btn-sm', type: 'button', onclick: async () => { const why = prompt('撮り直してもらう理由', 'ページの一部が切れています'); if (why === null) return; await F.updateDoc(F.doc(db, 'staff_photos', x.id), { state: 'rejected', reason: why.slice(0, 100), img: '' }); load_(); } }, '撮り直し'))) : [empty('届いている写真はありません。')]));
   }).catch(e => thumbs.replaceChildren(empty(msgOf(e))));
-  box.append(thumbs, h('div', { class: 'acts' }, h('button', { class: 'btn btn-primary btn-sm', type: 'button', onclick: download }, '圧縮ファイルを受け取る（古い順に10枚）'), h('button', { class: 'btn btn-ghost btn-sm', type: 'button', onclick: copy }, 'プロンプトをコピー')));
+  box.append(thumbs, h('div', { class: 'acts' }, h('button', { class: 'btn btn-primary btn-sm', type: 'button', onclick: download }, 'PDFを受け取る（古い順に10枚）'), h('button', { class: 'btn btn-ghost btn-sm', type: 'button', onclick: copy }, 'プロンプトをコピー')));
   const book = h('select', null, PHOTO_BOOKS.map(k => h('option', { value: k }, SETS[k].label))), area = h('textarea', { rows: '8', style: 'width:100%;font-size:16px', placeholder: 'AIが出した表を、ここに貼り付け' }), out = h('div', { class: 'stack' });
   const check = () => {
     const rows = parseRows(book.value, area.value), ph = photos.filter(x => x.book === book.value);
@@ -1724,7 +1730,7 @@ function pImport(b) {
       if (!good.length || !confirm(good.length + ' 語をアプリに反映します。写真と見比べましたか？')) return; btn.disabled = true;
       try {
         const done = [];
-        for (const x of good) { const id = eid(book.value, x.n), d = { ...x.d, state: 'pending', checked: true };
+        for (const x of good) { const id = eid(book.value, x.n), d = { ...x.d, state: 'pending', checked: true, via: 'photo' };
           if (x.old) await F.updateDoc(F.doc(db, 'staff_entries', id), d); else await F.setDoc(F.doc(db, 'staff_entries', id), { uid: x.uid, book: book.value, n: x.n, ...d, createdAt: F.serverTimestamp() });
           S.entries[id] = { id, uid: x.uid, book: book.value, n: x.n, ...d }; done.push(S.entries[id]); }
         await decide(done, 'approved');
@@ -1734,7 +1740,7 @@ function pImport(b) {
       } catch (e) { toast(msgOf(e)); btn.disabled = false; }
     };
     out.replaceChildren(h('b', { text: rows.length + ' 語を読み取りました（反映できるのは ' + good.length + ' 語）' }), missing.length ? h('div', { class: 'notice notice-warn', text: '写真にあるのに表にない番号：' + missing.slice(0, 40).join('、') }) : null,
-      tableOf([['番号', '例文', '訳', '注意'], ...items.map(x => [x.n, x.d.a ? x.d.s + '　［' + x.d.a + '］' : x.d.s, x.d.t, [x.skip, ...x.warns].filter(Boolean).join('、')])]),
+      tableOf([['番号', '例文', '訳', '出典', '注意'], ...items.map(x => [x.n, x.d.a ? x.d.s + '　［' + x.d.a + '］' : x.d.s, x.d.t, x.d.src || '', [x.skip, ...x.warns].filter(Boolean).join('、')])]),
       h('button', { class: 'btn btn-primary', type: 'button', onclick: (ev) => reflect(ev.target) }, '確認した ' + good.length + ' 語を反映'));
   };
   b.append(box, h('div', { class: 'card stack' }, h('b', { text: '② AIの表を取り込む' }), h('label', { class: 'mini' }, '単語帳 ', book), area, h('button', { class: 'btn btn-primary btn-sm', type: 'button', onclick: check }, '内容を確かめる'), out));
@@ -1796,6 +1802,45 @@ function moveBox(s) {
   };
   return fold('語を他の人に移す', h('label', { class: 'mini' }, '単語帳 ', book), h('label', { class: 'mini' }, '移す先 ', to), h('label', { class: 'mini' }, '語数 ', num), info, h('button', { class: 'btn btn-primary btn-sm', type: 'button', onclick: go }, '移す'));
 }
+/* 解任して、残っている語を新しい人に引き継ぐ（承認済み・承認待ちの語は、本人の分として残す） */
+function retireBox(s) {
+  const others = S.staff.filter(o => o.id !== s.id && o.active && !o.admin && !o.noPay);
+  if (!s.active || s.admin || s.noPay || !others.length) return null;
+  const to = h('select', null, others.map(o => h('option', { value: o.id }, o.name)));
+  const go = async (ev) => {
+    const o = others.find(x => x.id === to.value), btn = ev.target;
+    if (!confirm(s.name + 'さんを解任して、残りの語を' + o.name + 'さんに引き継ぎます。元に戻すボタンはありません。')) return;
+    btn.disabled = true;
+    try {
+      const ref = (id) => F.doc(db, 'staff', id);
+      const [f, t, en] = await Promise.all([F.getDoc(ref(s.id)), F.getDoc(ref(o.id)), F.getDocs(F.query(F.collection(db, 'staff_entries'), F.where('uid', '==', s.id)))]);
+      const fd = f.data(), td = t.data(), mine = en.docs.map(d => ({ id: d.id, ...d.data() })), stay = new Set(mine.filter(e => e.state !== 'rejected').map(e => eid(e.book, e.n)));
+      const a = { ranges: { ...(fd.ranges || {}) }, plus: { ...(fd.plus || {}) } }, z = { ranges: { ...(td.ranges || {}) }, plus: { ...(td.plus || {}) } }, moved = new Set();
+      let count = 0;
+      const put = (d, k, list) => { const { base, plus } = splitNums(list); if (base) d.ranges[k] = base; else delete d.ranges[k]; d.plus[k] = plus; };
+      SET_KEYS.forEach(k => {
+        const r = rangeOf(fd, k); if (!r) return;
+        const give = r.list.filter(n => !stay.has(eid(k, n))); give.forEach(n => moved.add(eid(k, n))); count += give.length;
+        put(a, k, r.list.filter(n => stay.has(eid(k, n))));
+        put(z, k, [...new Set([...((rangeOf(td, k) || { list: [] }).list), ...give])].sort((x, y) => x - y));
+      });
+      const po = S.payouts.find(p => p.uid === s.id), pz = S.payouts.find(p => p.uid === o.id), w = F.writeBatch(db), changes = [];
+      if (po && po.assigned && !po.final) {
+        const price = po.amount / po.assigned, yenN = Math.round(price * count);
+        changes.push([po, { amount: Math.max(0, po.amount - yenN), assigned: Math.max(0, po.assigned - count) }]);
+        if (pz && !pz.final) changes.push([pz, { amount: pz.amount + yenN, assigned: (pz.assigned || 0) + count }]);
+      }
+      w.update(ref(s.id), { ...a, active: false, retired: true }); w.update(ref(o.id), z);
+      /* 差し戻し中の語は、新しい人が直せるように持ち主を移す */
+      mine.filter(e => moved.has(eid(e.book, e.n))).forEach(e => w.update(F.doc(db, 'staff_entries', e.id), { uid: o.id }));
+      changes.forEach(([d, v]) => w.update(F.doc(db, 'staff_payouts', d.uid), v));
+      await w.commit();
+      Object.assign(s, a, { active: false, retired: true }); Object.assign(o, z); changes.forEach(([d, v]) => Object.assign(d, v));
+      toast(count + ' 語を引き継ぎました'); draw();
+    } catch (e) { toast(msgOf(e)); btn.disabled = false; }
+  };
+  return fold('解任して引き継ぐ', h('label', { class: 'mini' }, '引き継ぐ人 ', to), h('div', { class: 'mini', text: '未入力と差し戻し中の語が移ります。承認済みと承認待ちの語は、本人の分として残ります。' }), h('button', { class: 'btn btn-danger btn-sm', type: 'button', onclick: go }, '解任して引き継ぐ'));
+}
 function staffSummary(s) {
   const ws = wordsOf(s), count = (st) => SET_KEYS.reduce((a, k) => a + inRangeCount(s.id, k, st), 0), ap = count('approved'), pe = count('pending'), rj = count('rejected');
   const po = S.payouts.find(p => p.uid === s.id), days = S.time.filter(t => t.uid === s.id).sort((a, z) => z.date.localeCompare(a.date)).slice(0, 14);
@@ -1811,7 +1856,7 @@ function staffSummary(s) {
     h('div', { class: 'mini', text: '差し戻し ' + rj + '　入力時間 ' + hms(secOf(s.id)) }),
     ws ? tableOf([['単語帳', '番号', '承認／担当', '承認待ち'], ...SET_KEYS.filter(k => rangeOf(s, k)).map(k => { const r = rangeOf(s, k); return [SETS[k].label, fmtNums(r.list), inRangeCount(s.id, k, 'approved') + '／' + r.list.length, inRangeCount(s.id, k, 'pending')]; })]) : null,
     days.length ? fold('作業時間', tableOf([['日付', '入力時間'], ...days.map(t => [t.date, hms(t.sec)])])) : null,
-    moveBox(s));
+    moveBox(s), retireBox(s));
 }
 function pPeople(b) {
   b.append(h('div', { class: 'notice notice-info', text: 'スタッフの任命は、アプリの開発者モード →「ユーザー・公式マーク」の一覧にある「スタッフにする」ボタンで行います。ここでは、任命された人の担当範囲を割り振ります。' }));
