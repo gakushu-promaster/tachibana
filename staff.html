@@ -437,13 +437,6 @@ body.fs .fab{bottom:150px}
 @media (prefers-color-scheme:dark){.env-chip{color:#8fc4a5;background:rgba(143,196,165,.12);border-color:rgba(143,196,165,.3)}}
 /* ボタンの列は、間をあけて折り返す */
 .acts{display:flex;flex-wrap:wrap;gap:12px;align-items:center}
-@keyframes pop{0%{transform:scale(.3);opacity:0}60%{transform:scale(1.15)}100%{transform:scale(1);opacity:1}}
-@keyframes fall{to{transform:translateY(105vh) rotate(720deg);opacity:.2}}
-.hp{height:16px;border-radius:99px;background:var(--line);overflow:hidden}.hp i{display:block;height:100%;background:linear-gradient(90deg,#22c55e,#14b8a6);transition:width 1s cubic-bezier(.3,1.4,.5,1)}
-.dots{display:flex;gap:10px}.dots span{width:30px;height:30px;border-radius:50%;border:2px solid var(--line);display:grid;place-items:center}.dots span.on{background:#f59e0b;border-color:#f59e0b;color:#fff;animation:pop .5s}
-.cheer{position:fixed;inset:0;z-index:95;pointer-events:none;display:grid;place-items:center;overflow:hidden}.cheer b{font-size:30px;background:#fff;color:#1f2937;padding:16px 28px;border-radius:99px;box-shadow:0 10px 30px #0004;animation:pop .5s}
-.cheer i{position:absolute;top:-16px;width:10px;height:16px;animation:fall 1.6s ease-in forwards}
-@media (prefers-reduced-motion:reduce){.cheer i{display:none}.cheer b,.dots span.on{animation:none}}
 </style>
 </head>
 <body>
@@ -589,17 +582,15 @@ async function autoReturn() {
   catch (e) { toast(msgOf(e)); }
   returning = false; redrawSoon();
 }
-function watchBoss() { liveSubs.push(F.onSnapshot(F.doc(db, 'staff_settings', 'boss'), (d) => { boss = d.exists() ? d.data() : null; redrawSoon(); }, (e) => console.warn('boss', e))); }
 function liveStart() {
   liveStop();
-  watchBoss();
   const C = (n) => F.collection(db, n), mine = (n) => F.query(C(n), F.where('uid', '==', user.uid));
   const data = (d) => ({ id: d.id, ...d.data({ serverTimestamps: 'estimate' }) });
   const watch = (ref, apply) => liveSubs.push(F.onSnapshot(ref, (snap) => { apply(snap); redrawSoon(); }, (e) => console.warn('live watch failed', e)));
-  watch(isOfficial ? F.query(C('staff_entries'), F.limit(6000)) : mine('staff_entries'), (snap) => { S.entries = Object.fromEntries(snap.docs.map(d => [d.id, data(d)])); autoReturn(); writeBoss(); });
+  watch(isOfficial ? F.query(C('staff_entries'), F.limit(6000)) : mine('staff_entries'), (snap) => { S.entries = Object.fromEntries(snap.docs.map(d => [d.id, data(d)])); autoReturn(); });
   watch(isOfficial ? C('staff_payouts') : mine('staff_payouts'), (snap) => { S.payouts = snap.docs.map(data); });
   if (isOfficial) {
-    watch(C('staff'), (snap) => { S.staff = snap.docs.map(data); const m = realMe && S.staff.find(x => x.id === realMe.id); if (m) { Object.assign(realMe, m); if (!preview && me) Object.assign(me, m); } writeBoss(); });
+    watch(C('staff'), (snap) => { S.staff = snap.docs.map(data); const m = realMe && S.staff.find(x => x.id === realMe.id); if (m) { Object.assign(realMe, m); if (!preview && me) Object.assign(me, m); } });
     watch(C('staff_time'), (snap) => { S.time = snap.docs.map(data); });
   } else watch(F.doc(db, 'staff', user.uid), (d) => { if (d.exists()) Object.assign(me, d.data()); });
   watch(isOfficial ? C('staff_handover') : F.query(C('staff_handover'), F.where('to', '==', user.uid)), () => {});
@@ -630,7 +621,7 @@ async function load() {
 }
 const STAFF_TABS = [['home', 'ホーム'], ['entry', 'データ入力'], ['pay', '分配'], ['hand', '担当を渡す'], ['photo', '写真を送る']];
 const ADMIN_TABS = [['review', '確認・一覧'], ['people', 'スタッフ管理']];
-const tabs = () => preview ? STAFF_TABS : [].concat(me ? STAFF_TABS : [], me && isOfficial ? [['|', '']] : [], isOfficial ? ADMIN_TABS : []);
+const tabs = () => preview ? STAFF_TABS : [].concat(me ? STAFF_TABS : [], me && isOfficial ? [['|', '']] : [], isOfficial ? (me ? ADMIN_TABS : [['photo', '写真を送る'], ...ADMIN_TABS]) : []);
 /* 開発者の画面は、似たものを1つのタブにまとめて、中で切り替える */
 const subTab = {};
 function pGroup(b, key, list) {
@@ -940,7 +931,6 @@ function pHome(b) {
     h('div', { class: 'card stack' }, liveBadge(), h('div', { class: 'kpis', style: 'grid-template-columns:repeat(2,1fr)' }, h('div', { class: 'kpi' }, h('small', { text: '担当の語数' }), h('b', { text: wordsOf(me) + '語' }))),
       h('p', { class: 'small muted', text: '入力時間は、「データ入力」で文字を打っている間だけ集計されます。8秒以上手が止まると、その間は数えません。' })),
     h('div', { class: 'card stack' }, h('b', { text: '分配' }), (() => { const po = S.payouts.find(p => p.uid === uid); return po ? h('div', { class: 'kpi' }, h('small', { text: 'これまでの分配の合計' }), h('b', { text: yen(po.amount) })) : h('p', { class: 'small muted', text: 'まだ分配がありません。承認された語数に応じて、毎日、自動で計算されます。' }); })())));
-  b.append(gameCard());
   const qt_ = quota();
   if (qt_) b.append(h('div', { class: 'notice notice-info', text: (qt_.rem ? quotaText(qt_) : '担当の入力は、すべて終わりました。') + '（今日の入力 ' + qt_.todayN + ' 語）' }));
   const mySets = SET_KEYS.filter(k => rangeOf(me, k));
@@ -1276,7 +1266,6 @@ function pEntry(b) {
   const watched = new Set();
   function watch() { fields.forEach(f => { if (watched.has(f)) return; watched.add(f); f.addEventListener('input', syncBtn); f.addEventListener('change', syncBtn); }); }
   if (mine && mine.state === 'rejected') { const why = String(mine.reason || ''); fields.forEach(f => { const l = (f.closest('label') || f.parentElement).textContent.slice(0, 12); if ((/訳/.test(why) && /訳/.test(l)) || (/英文|例文|語尾|答え|赤/.test(why) && /英文|古文|語/.test(l) && !/訳/.test(l))) { f.style.outline = '3px solid #ef4444'; f.style.background = 'rgba(239,68,68,.08)'; } }); }
-  setTimeout(() => { if (tab === 'entry' && !view.querySelector('.hp')) view.querySelector('.panel')?.prepend(gameCard()); }, 0);
   const submit = async () => {
     if (noWrite()) return; err.hidden = true; const d = collect(); if (!d) return; if (kind) scrK = kind;
     /* 1回目は送り返す。同じ番号でもう一度保存したら、そのまま開発者へ（承認画面に「要注意」が付く） */
@@ -1289,7 +1278,7 @@ function pEntry(b) {
       const id = eid(cur.book, cur.n);
       if (mine) { const upd = { ...d, state: 'pending', updatedAt: F.serverTimestamp() }; if (cur.book !== 'KOBUN') { delete upd.src; delete upd.m; delete upd.more; } if (cur.book === 'SCR') SCR_KEYS.forEach(k => { const v = d[k]; if (v == null || v === '' || (Array.isArray(v) && !v.length)) { upd[k] = F.deleteField(); delete S.entries[id][k]; } }); await F.setDoc(F.doc(db, 'staff_entries', id), upd, { merge: true }); Object.assign(S.entries[id], d, { state: 'pending' }); }
       else { const base = { uid, book: cur.book, n: cur.n, ...d }; Object.keys(base).forEach(k => { if (base[k] === '' || base[k] == null || (Array.isArray(base[k]) && !base[k].length)) delete base[k]; }); base.state = 'pending'; base.createdAt = F.serverTimestamp(); await F.setDoc(F.doc(db, 'staff_entries', id), base); S.entries[id] = { id, ...base, _t: today() }; }
-      clearTimeout(saveT); try { localStorage.removeItem(dkey); localStorage.removeItem(ck); } catch (e) {} await flush(); toast('保存しました（承認待ち）'); cheer(); const at_ = cur.n; setTimeout(() => { const nx = nextEmpty(at_ + 1); if (nx && cur.n === at_ && tab === 'entry') go(nx); }, 1400);
+      clearTimeout(saveT); try { localStorage.removeItem(dkey); localStorage.removeItem(ck); } catch (e) {} await flush(); toast('保存しました（承認待ち）'); const at_ = cur.n; setTimeout(() => { const nx = nextEmpty(at_ + 1); if (nx && cur.n === at_ && tab === 'entry') go(nx); }, 1400);
       justSaved = eid(cur.book, cur.n); draw();
     } catch (e) { saving = false; syncBtn(); console.error('save failed', e);
       const code = (e && (e.code || e.message)) || '不明';
@@ -1565,42 +1554,6 @@ function warnsOf(e) {
   if (e.s && Object.values(S.entries).some(x => x.id !== e.id && x.book === e.book && x.s === e.s)) w.push('同じ例文がほかにあります');
   return w;
 }
-/* ---------- 楽しくする演出：音・紙吹雪・全員のゲージ・今日の5語 ---------- */
-let boss = null, audio = null;
-const muted = () => { try { return localStorage.getItem('mute') === '1'; } catch (e) { return false; } };
-function chime(big) {
-  if (muted()) return;
-  try {
-    audio = audio || new (window.AudioContext || window.webkitAudioContext)(); audio.resume();
-    (big ? [523, 659, 784, 1047, 784, 1047, 1319] : [784, 988, 1319]).forEach((f, i) => {
-      const at = audio.currentTime + i * (big ? .11 : .07), o = audio.createOscillator(), g = audio.createGain();
-      o.type = 'triangle'; o.frequency.value = f; g.gain.setValueAtTime(0, at); g.gain.linearRampToValueAtTime(.18, at + .02); g.gain.exponentialRampToValueAtTime(.001, at + .45);
-      o.connect(g).connect(audio.destination); o.start(at); o.stop(at + .5);
-    });
-  } catch (e) {}
-}
-const todayCount = () => entriesIn(myUid()).filter(e => isToday(e) && e.state !== 'rejected').length;
-function cheer() {
-  const n = todayCount(), five = n > 0 && n % 5 === 0, words = ['ナイス！', 'いい調子！', 'その調子！', 'おつかれさま！'];
-  const box = h('div', { class: 'cheer' }, h('b', { text: five ? '🎉 今日 ' + n + ' 語達成！' : words[n % words.length] }),
-    Array.from({ length: five ? 90 : 30 }, () => h('i', { style: 'left:' + Math.random() * 100 + '%;background:hsl(' + Math.random() * 360 + ',85%,60%);animation-delay:' + Math.random() * .4 + 's' })));
-  document.body.append(box); setTimeout(() => box.remove(), 2200); chime(five);
-}
-/* 全員のゲージ＝反映された語の割合。数は開発者の画面が書き込む */
-function gameCard() {
-  const n = todayCount(), k = n % 5 || (n ? 5 : 0), pct_ = boss && boss.total ? Math.round(boss.done / boss.total * 100) : 0;
-  const mute = h('button', { class: 'btn btn-ghost btn-sm', type: 'button', 'aria-label': '音の切り替え', onclick: () => { try { localStorage.setItem('mute', muted() ? '0' : '1'); } catch (e) {} mute.textContent = muted() ? '🔇 音なし' : '🔊 音あり'; chime(); } }, muted() ? '🔇 音なし' : '🔊 音あり');
-  return h('div', { class: 'card stack' },
-    h('div', null, h('b', { text: boss ? 'みんなの進み具合　' + boss.done + ' / ' + boss.total + ' 語（' + pct_ + '%）' : 'みんなの進み具合' }), h('div', { class: 'hp' }, h('i', { style: 'width:' + pct_ + '%' }))),
-    h('div', { style: 'display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap' }, h('div', { class: 'dots' }, [1, 2, 3, 4, 5].map(i => h('span', { class: i <= k ? 'on' : '', text: i <= k ? '★' : String(i) }))), h('span', { class: 'mini', text: '今日の5語（今日 ' + n + ' 語）' }), mute));
-}
-let bossSent = '';
-function writeBoss() {
-  if (!isOfficial || preview) return;
-  let total = 0, done = 0; S.staff.filter(x => (x.active || x.retired) && !x.admin && !x.noPay).forEach(x => SET_KEYS.forEach(k => { const r = rangeOf(x, k); if (r) { total += r.list.length; r.list.forEach(n => { const e = S.entries[eid(k, n)]; if (e && e.state === 'approved') done++; }); } }));
-  const v = total + '/' + done; if (!total || v === bossSent) return; bossSent = v;
-  F.setDoc(F.doc(db, 'staff_settings', 'boss'), { total, done }).catch(() => { bossSent = ''; });
-}
 /* 声で入力（対応しているブラウザだけ） */
 function mic(el, lang) {
   const R = window.SpeechRecognition || window.webkitSpeechRecognition; if (!R) return null;
@@ -1647,29 +1600,45 @@ async function checkPhoto(file) {
   for (const [size, q] of [[2400, .8], [2200, .7], [2000, .65], [1800, .55]]) { const img = draw_(size).toDataURL('image/jpeg', q); if (img.length <= 950000) return { img }; }
   return { err: '写真が大きすぎます。ページだけが写るように撮り直してください。' };
 }
+const PHOTO_MAX = { T1900: 1900, T1200: 1700, KOBUN: 374 };
+let photoSel = { book: '', a: 0, z: 0 };
 function pPhoto(b) {
-  if (preview || !me) return b.append(empty('プレビュー中は、使えません。'));
-  const sets = PHOTO_BOOKS.filter(k => rangeOf(me, k));
+  const dev = isOfficial && !preview, who = preview || me;
+  const numsOf = (k) => dev ? Array.from({ length: PHOTO_MAX[k] }, (_, i) => i + 1) : ((who && rangeOf(who, k)) || { list: [] }).list;
+  const sets = PHOTO_BOOKS.filter(k => numsOf(k).length);
   if (!sets.length) return b.append(empty('写真で送れる単語帳の担当がありません。'));
-  const book = h('select', null, sets.map(k => h('option', { value: k }, SETS[k].label))), from = h('input', { type: 'number', class: 'sm', min: '1' }), to = h('input', { type: 'number', class: 'sm', min: '1' });
-  const info = h('div', { class: 'mini', role: 'alert' }), list = h('div', { class: 'stack' });
-  const file = h('input', { type: 'file', accept: 'image/*', onchange: async () => {
+  if (!sets.includes(photoSel.book)) photoSel = { book: sets[0], a: 0, z: 0 };
+  const book = h('select', { onchange: () => { photoSel = { book: book.value, a: 0, z: 0 }; paint(); } }, sets.map(k => h('option', { value: k }, SETS[k].label))); book.value = photoSel.book;
+  const info = h('div', { class: 'mini', role: 'alert' }), list = h('div', { class: 'stack' }), chosen = h('b'), grid = h('div', { style: 'display:grid;grid-template-columns:repeat(auto-fill,minmax(56px,1fr));gap:8px;max-height:340px;overflow-y:auto;padding:4px' });
+  const COLORS = { pending: '#d97706', approved: '#16a34a', rejected: '#dc2626' };
+  const paint = () => {
+    const { a, z } = photoSel;
+    chosen.textContent = !a ? '最初の番号を押してください。' : !z ? a + '番から。最後の番号を押してください（1語だけなら同じ番号）。' : a + '番 〜 ' + z + '番を選んでいます。';
+    grid.replaceChildren(...numsOf(photoSel.book).map(n => { const on = n === a || (z && n >= a && n <= z), e = S.entries[eid(photoSel.book, n)];
+      return h('button', { type: 'button', class: 'btn btn-sm ' + (on ? 'btn-primary' : 'btn-ghost'), 'aria-pressed': String(!!on), style: 'padding:10px 0' + (e && !on ? ';border-color:' + COLORS[e.state] + ';color:' + COLORS[e.state] : ''), onclick: () => {
+        if (!a || z || n < a) photoSel = { ...photoSel, a: n, z: 0 };
+        else if (n - a >= 60) return toast('1ページは60語までです。');
+        else photoSel = { ...photoSel, z: n };
+        const y = grid.scrollTop; paint(); grid.scrollTop = y;
+      } }, String(n)); }));
+  };
+  const file = h('input', { type: 'file', accept: 'image/*', disabled: !!preview, onchange: async () => {
     const f = file.files[0]; file.value = ''; if (!f) return;
-    const a = parseInt(from.value), z = parseInt(to.value), r = rangeOf(me, book.value);
-    if (!(a >= 1 && z >= a && z - a < 60)) return toast('先に、ページの最初と最後の番号を入れてください。');
-    for (let i = a; i <= z; i++) if (!r.list.includes(i)) return toast(i + '番は、あなたの担当ではありません。');
+    const { a, z } = photoSel, k = photoSel.book, have = numsOf(k);
+    if (!a || !z) return toast('先に、番号の一覧で「ここから」「ここまで」を選んでください。');
+    for (let i = a; i <= z; i++) if (!have.includes(i)) return toast(i + '番は、あなたの担当ではありません。');
     info.textContent = '写真を確認しています…';
     try {
-      if (!S.entries || !Object.values(S.entries).some(e => e.uid === myUid() && e.via === 'photo')) { if (!confirm('写真で入力した語は、7割の計算になります（1067語分なら、入力1000円・写真700円）。写真で送りますか？')) { info.textContent = ''; return; } }
       const c = await checkPhoto(f); if (c.err) { info.textContent = '⚠ ' + c.err; return; }
-      await F.addDoc(F.collection(db, 'staff_photos'), { uid: user.uid, name: me.name, book: book.value, from: a, to: z, img: c.img, state: 'sent', createdAt: F.serverTimestamp() });
-      toast('送りました'); cheer(); info.textContent = '送りました。次のページを撮れます。'; from.value = String(z + 1); to.value = String(z + 1 + z - a); load_();
+      if (!dev && !Object.values(S.entries).some(e => e.uid === myUid() && e.via === 'photo') && !confirm('写真で入力した語は、7割の計算になります（1067語分なら、入力1000円・写真700円）。写真で送りますか？')) { info.textContent = ''; return; }
+      await F.addDoc(F.collection(db, 'staff_photos'), { uid: user.uid, name: me ? me.name : '開発者', book: k, from: a, to: z, img: c.img, state: 'sent', createdAt: F.serverTimestamp() });
+      toast('送りました'); info.textContent = '送りました。次のページの番号を選んでください。'; photoSel = { book: k, a: 0, z: 0 }; const y = grid.scrollTop; paint(); grid.scrollTop = y; load_();
     } catch (e) { info.textContent = msgOf(e); }
   } });
-  const load_ = () => myPhotos([F.where('uid', '==', user.uid)]).then(rows => list.replaceChildren(...rows.sort((x, y) => secs(y.createdAt) - secs(x.createdAt)).slice(0, 30).map(x => h('div', { class: 'row mini', text: SETS[x.book].label + ' ' + x.from + '〜' + x.to + '番　' + (x.state === 'done' ? '取り込みずみ' : x.state === 'rejected' ? '撮り直してください：' + x.reason : '開発者の確認待ち') })))).catch(e => list.replaceChildren(empty(msgOf(e))));
-  b.append(h('div', { class: 'card stack' }, h('b', { text: 'ページの写真を送る（1ページずつ）' }), h('label', { class: 'mini' }, '単語帳 ', book), h('label', { class: 'mini' }, '最初の番号 ', from), h('label', { class: 'mini' }, '最後の番号 ', to),
-    h('label', { class: 'mini' }, 'ページ全体を、まっすぐ、明るい場所で撮ってください。', file), info), list);
-  load_();
+  const load_ = () => myPhotos([F.where('uid', '==', preview ? preview.id : user.uid)]).then(rows => list.replaceChildren(...rows.sort((x, y) => secs(y.createdAt) - secs(x.createdAt)).slice(0, 30).map(x => h('div', { class: 'row mini', text: SETS[x.book].label + ' ' + x.from + '〜' + x.to + '番　' + (x.state === 'done' ? '取り込みずみ' : x.state === 'rejected' ? '撮り直してください：' + x.reason : '開発者の確認待ち') })))).catch(e => list.replaceChildren(empty(msgOf(e))));
+  b.append(h('div', { class: 'card stack' }, h('b', { text: 'ページの写真を送る（1ページずつ）' }), h('label', { class: 'mini' }, '単語帳 ', book), h('b', { text: '番号の一覧' }), h('div', { class: 'mini', text: '枠の色：黄＝承認待ち　緑＝承認済み　赤＝差し戻し' }), grid, chosen,
+    h('label', { class: 'mini' }, preview ? 'プレビュー中は、写真を送れません。' : 'ページ全体を、まっすぐ、明るい場所で撮ってください。', file), info), list);
+  paint(); load_();
 }
 /* 追加ソフトなしで、写真を1つのPDFにまとめる（1ページに1枚。AIに渡しやすい） */
 async function pdfOf(rows) {
