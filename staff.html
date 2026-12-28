@@ -438,6 +438,7 @@ body.fs .fab{bottom:150px}
 /* ボタンの列は、間をあけて折り返す */
 .acts{display:flex;flex-wrap:wrap;gap:12px;align-items:center}
 </style>
+<script src="https://cdn.onesignal.com/sdks/web/v16/OneSignalSDK.page.js" defer></script>
 </head>
 <body>
 <header class="top">
@@ -760,6 +761,36 @@ function markRoom() {
   roomMarked = top; F.setDoc(F.doc(db, 'staff_chat_read', user.uid), { at: F.serverTimestamp(), dev: !me }).catch(() => { roomMarked = 0; });
 }
 const roomNew = () => user ? roomRows.filter(m => m.uid !== user.uid && secs(m.createdAt) > roomSeen).length : 0;
+/* 新着チャット：音と、端末の通知（ページを開いている間だけ） */
+let lastUnread = 0, audio_ = null; const openedAt = Date.now();
+document.addEventListener('click', () => {
+  try { audio_ = audio_ || new (window.AudioContext || window.webkitAudioContext)(); audio_.resume(); } catch (e) {}
+  if (!pushSdk && 'Notification' in window && Notification.permission === 'default') Notification.requestPermission();
+});
+function ring(total) {
+  const up = total > lastUnread; lastUnread = total;
+  if (!up || Date.now() - openedAt < 5000) return;
+  try { [880, 1175].forEach((f, i) => { const at = audio_.currentTime + i * .15, o = audio_.createOscillator(), g = audio_.createGain(); o.frequency.value = f; g.gain.setValueAtTime(.2, at); g.gain.exponentialRampToValueAtTime(.001, at + .35); o.connect(g).connect(audio_.destination); o.start(at); o.stop(at + .4); }); } catch (e) {}
+  if (!pushSdk && 'Notification' in window && Notification.permission === 'granted') {
+    const opt = { body: '新しいメッセージがあります（未読 ' + total + '件）', tag: 'staff-chat', renotify: true };
+    try { new Notification('学習ProMaster スタッフ', opt).onclick = () => window.focus(); }
+    catch (e) { navigator.serviceWorker?.getRegistration().then(r => r && r.showNotification('学習ProMaster スタッフ', opt)); }
+  }
+}
+/* 閉じていても届く通知（OneSignal）。宛先はログイン中のユーザーID */
+const PUSH_APP_ID = '049db9fc-ec5f-4ec2-9cac-d7b264e6564a', PUSH_API = 'https://promaster-main-api.gakushupromasterkoushiki.workers.dev';
+let pushSdk = null, pushUser = '';
+window.OneSignalDeferred = window.OneSignalDeferred || [];
+window.OneSignalDeferred.push(async (O_) => {
+  const dir = location.pathname.replace(/[^/]*$/, '') || '/';
+  try { await O_.init({ appId: PUSH_APP_ID, notifyButton: { enable: false }, serviceWorkerParam: { scope: dir }, serviceWorkerPath: dir.replace(/^\//, '') + 'service-worker.js' }); pushSdk = O_; pushLogin(); } catch (e) { console.warn('OneSignal', e); }
+});
+async function pushLogin() { if (pushSdk && user && pushUser !== user.uid) { pushUser = user.uid; try { await pushSdk.login(user.uid); } catch (e) { pushUser = ''; } } }
+document.addEventListener('click', () => { pushLogin(); if (pushSdk && !pushSdk.Notifications.permission) pushSdk.Notifications.requestPermission(); });
+/* 送った相手に知らせる（to：'room'＝全員、'dev'＝開発者、そのほかはスタッフのID）。本文は通知に載せない */
+async function pushChat(to) {
+  try { await fetch(PUSH_API + '/push/chat', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + await user.getIdToken() }, body: JSON.stringify({ to }) }); } catch (e) { console.warn('push', e); }
+}
 function paintRoom() {
   if (!user || preview) return;
   if (inRoom() && !document.hidden && roomRows.length) { markRoom(); roomSeen = Math.max(roomSeen, ...roomRows.map(m => secs(m.createdAt))); try { localStorage.setItem(roomKey(), String(roomSeen)); } catch (e) {} }
@@ -796,6 +827,7 @@ function chatSync() {
   paintRoom();
   const n = dev ? newFromStaff() : newForStaff(), badge = fab.querySelector('.badge');
   badge.hidden = !n; badge.textContent = n > 99 ? '99+' : String(n); fab.setAttribute('aria-label', (dev ? 'スタッフとのチャット' : '開発者とチャット') + (n ? '（新着' + n + '件）' : ''));
+  ring(n + roomNew());
   badge.hidden = !(n + roomNew()); badge.textContent = String(Math.min(n + roomNew(), 99));
   fab.hidden = chatOpen;
   todayPlan();
@@ -851,7 +883,7 @@ function pQA(b) {
     if (qaUid === '#room') { holder.append(back); return pRoom(holder); }
     const id = qaUid; msgs = h('div', { class: 'msgs' });
     holder.append(h('div', { class: 'chatmain' }, h('div', { class: 'chathead' }, h('span', { text: nameOf(id) + (dev ? ' さん' : '') }), back), msgs,
-      composer(async (text, img) => { if (dev) await startChat(id, text, img); else await sendQuestion(text, img, withNo.checked ? ref() : null); chatSync(); }, refRow)));
+      composer(async (text, img) => { if (dev) await startChat(id, text, img); else await sendQuestion(text, img, withNo.checked ? ref() : null); pushChat(dev ? id : 'dev'); chatSync(); }, refRow)));
   };
   qaRefresh = () => {
     const r_ = ref(); refRow.style.display = r_ ? 'flex' : 'none'; refTxt.textContent = r_ ? qRef(r_) + ' について送る' : '';
@@ -1318,7 +1350,7 @@ function pRoom(b) {
   if (unsubRoom) { unsubRoom(); unsubRoom = null; }
   if (preview) { b.append(empty('プレビュー中は、チャットを表示しません。')); return; }
   const msgs = h('div', { class: 'msgs', 'aria-live': 'polite' });
-  if (!roomComp) roomComp = composer(async (text, img) => { await F.addDoc(F.collection(db, 'staff_chat'), { uid: user.uid, name: me ? me.name : '開発者', text: text || IMG_TEXT, dev: !me, createdAt: F.serverTimestamp(), ...(img ? { img } : {}) }); });
+  if (!roomComp) roomComp = composer(async (text, img) => { await F.addDoc(F.collection(db, 'staff_chat'), { uid: user.uid, name: me ? me.name : '開発者', text: text || IMG_TEXT, dev: !me, createdAt: F.serverTimestamp(), ...(img ? { img } : {}) }); pushChat('room'); });
   b.append(h('div', { class: 'chatpage', style: 'grid-template-columns:minmax(0,1fr)' }, h('div', { class: 'chatmain' }, h('div', { class: 'chathead' }, h('span', { text: '全員チャット' })), msgs, roomComp)));
   let last = null;
   const render = (snap) => {
