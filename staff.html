@@ -1606,17 +1606,18 @@ const PHOTO_MAX = { T1900: 1900, T1200: 1700, KOBUN: 374 };
 let photoSel = { book: '', a: 0, z: 0 };
 function pPhoto(b) {
   const dev = isOfficial && !preview, who = preview || me;
-  const numsOf = (k) => dev ? Array.from({ length: PHOTO_MAX[k] }, (_, i) => i + 1) : ((who && rangeOf(who, k)) || { list: [] }).list;
-  const sets = PHOTO_BOOKS.filter(k => numsOf(k).length);
-  if (!sets.length) return b.append(empty('写真で送れる単語帳の担当がありません。'));
-  if (!sets.includes(photoSel.book)) photoSel = { book: sets[0], a: 0, z: 0 };
-  const book = h('select', { onchange: () => { photoSel = { book: book.value, a: 0, z: 0 }; paint(); } }, sets.map(k => h('option', { value: k }, SETS[k].label))); book.value = photoSel.book;
+  const numsOf = (k) => Array.from({ length: PHOTO_MAX[k] }, (_, i) => i + 1), sets = PHOTO_BOOKS;
+  const startOf = (k) => Math.floor(((((who && rangeOf(who, k)) || {}).a || 1) - 1) / 100); // 自分の担当のあたりを最初に開く
+  if (!sets.includes(photoSel.book)) { const k = sets.find(x => who && rangeOf(who, x)) || sets[0]; photoSel = { book: k, a: 0, z: 0, page: startOf(k) }; }
+  const book = h('select', { onchange: () => { photoSel = { book: book.value, a: 0, z: 0, page: startOf(book.value) }; fillPages(); paint(); } }, sets.map(k => h('option', { value: k }, SETS[k].label))); book.value = photoSel.book;
   const info = h('div', { class: 'mini', role: 'alert' }), list = h('div', { class: 'stack' }), chosen = h('b'), grid = h('div', { style: 'display:grid;grid-template-columns:repeat(auto-fill,minmax(56px,1fr));gap:8px;max-height:340px;overflow-y:auto;padding:4px' });
+  const pages = h('select', { onchange: () => { photoSel = { ...photoSel, page: Number(pages.value) }; paint(); grid.scrollTop = 0; } });
+  const fillPages = () => { const max = PHOTO_MAX[photoSel.book]; pages.replaceChildren(...Array.from({ length: Math.ceil(max / 100) }, (_, i) => h('option', { value: String(i) }, (i * 100 + 1) + '〜' + Math.min(max, i * 100 + 100) + '番'))); pages.value = String(photoSel.page || 0); };
   const COLORS = { pending: '#d97706', approved: '#16a34a', rejected: '#dc2626' };
   const paint = () => {
     const { a, z } = photoSel;
     chosen.textContent = !a ? '最初の番号を押してください。' : !z ? a + '番から。最後の番号を押してください（1語だけなら同じ番号）。' : a + '番 〜 ' + z + '番を選んでいます。';
-    grid.replaceChildren(...numsOf(photoSel.book).map(n => { const on = n === a || (z && n >= a && n <= z), e = S.entries[eid(photoSel.book, n)];
+    grid.replaceChildren(...numsOf(photoSel.book).slice((photoSel.page || 0) * 100, (photoSel.page || 0) * 100 + 100).map(n => { const on = n === a || (z && n >= a && n <= z), e = S.entries[eid(photoSel.book, n)];
       return h('button', { type: 'button', class: 'btn btn-sm ' + (on ? 'btn-primary' : 'btn-ghost'), 'aria-pressed': String(!!on), style: 'padding:10px 0' + (e && !on ? ';border-color:' + COLORS[e.state] + ';color:' + COLORS[e.state] : ''), onclick: () => {
         if (!a || z || n < a) photoSel = { ...photoSel, a: n, z: 0 };
         else if (n - a >= 60) return toast('1ページは60語までです。');
@@ -1626,21 +1627,20 @@ function pPhoto(b) {
   };
   const file = h('input', { type: 'file', accept: 'image/*', disabled: !!preview, onchange: async () => {
     const f = file.files[0]; file.value = ''; if (!f) return;
-    const { a, z } = photoSel, k = photoSel.book, have = numsOf(k);
+    const { a, z } = photoSel, k = photoSel.book;
     if (!a || !z) return toast('先に、番号の一覧で「ここから」「ここまで」を選んでください。');
-    for (let i = a; i <= z; i++) if (!have.includes(i)) return toast(i + '番は、あなたの担当ではありません。');
     info.textContent = '写真を確認しています…';
     try {
       const c = await checkPhoto(f); if (c.err) { info.textContent = '⚠ ' + c.err; return; }
       if (!dev && !Object.values(S.entries).some(e => e.uid === myUid() && e.via === 'photo') && !confirm('写真で入力した語は、7割の計算になります（1067語分なら、入力1000円・写真700円）。写真で送りますか？')) { info.textContent = ''; return; }
       await F.addDoc(F.collection(db, 'staff_photos'), { uid: user.uid, name: me ? me.name : '開発者', book: k, from: a, to: z, img: c.img, state: 'sent', createdAt: F.serverTimestamp() });
-      toast('送りました'); info.textContent = '送りました。次のページの番号を選んでください。'; photoSel = { book: k, a: 0, z: 0 }; const y = grid.scrollTop; paint(); grid.scrollTop = y; load_();
+      toast('送りました'); info.textContent = '送りました。次のページの番号を選んでください。'; photoSel = { book: k, a: 0, z: 0, page: Math.floor(z / 100) }; fillPages(); const y = grid.scrollTop; paint(); grid.scrollTop = y; load_();
     } catch (e) { info.textContent = msgOf(e); }
   } });
   const load_ = () => myPhotos([F.where('uid', '==', preview ? preview.id : user.uid)]).then(rows => list.replaceChildren(...rows.sort((x, y) => secs(y.createdAt) - secs(x.createdAt)).slice(0, 30).map(x => h('div', { class: 'row mini', text: SETS[x.book].label + ' ' + x.from + '〜' + x.to + '番　' + (x.state === 'done' ? '取り込みずみ' : x.state === 'rejected' ? '撮り直してください：' + x.reason : '開発者の確認待ち') })))).catch(e => list.replaceChildren(empty(msgOf(e))));
-  b.append(h('div', { class: 'card stack' }, h('b', { text: 'ページの写真を送る（1ページずつ）' }), h('label', { class: 'mini' }, '単語帳 ', book), h('b', { text: '番号の一覧' }), h('div', { class: 'mini', text: '枠の色：黄＝承認待ち　緑＝承認済み　赤＝差し戻し' }), grid, chosen,
+  b.append(h('div', { class: 'card stack' }, h('b', { text: 'ページの写真を送る（1ページずつ）' }), h('label', { class: 'mini' }, '単語帳 ', book), h('b', { text: '写真のページの番号（最初と最後を押す）' }), h('label', { class: 'mini' }, '表示する番号 ', pages), h('div', { class: 'mini', text: '枠の色：黄＝承認待ち　緑＝承認済み　赤＝差し戻し' }), grid, chosen,
     h('label', { class: 'mini' }, preview ? 'プレビュー中は、写真を送れません。' : 'ページ全体を、まっすぐ、明るい場所で撮ってください。', file), info), list);
-  paint(); load_();
+  fillPages(); paint(); load_();
 }
 /* 追加ソフトなしで、写真を1つのPDFにまとめる（1ページに1枚。AIに渡しやすい） */
 async function pdfOf(rows) {
