@@ -25679,7 +25679,7 @@ async function devUsageLoadTrend(selected) {
         const PM_LINK_URL_RE = /^https:\/\/[^\s"'<>]{3,300}$/;
         const pmLinks = { shared: [], mine: [], edit: false };
         function pmLinksClean(a, max) {
-            return (Array.isArray(a) ? a : []).map(x => ({ n: String((x && x.n) || '').trim().slice(0, 12), u: String((x && x.u) || '').trim() }))
+            return (Array.isArray(a) ? a : []).map(x => ({ n: String((x && x.n) || '').trim().slice(0, 12), u: String((x && x.u) || '').trim(), i: String((x && x.i) || '') }))
                 .filter(x => x.n && PM_LINK_URL_RE.test(x.u)).slice(0, max);
         }
         async function pmApplyTachibanaCards() {
@@ -25723,6 +25723,9 @@ async function devUsageLoadTrend(selected) {
             const d = document.createElement('div');
             d.style.cssText = 'width:58px;height:58px;flex:none;border-radius:50%;display:flex;align-items:center;justify-content:center;overflow:hidden;background:' + pmLinkColor(it.n) + ';color:#fff;font-weight:800;font-size:18px;box-shadow:0 1px 3px rgba(0,0,0,.15);';
             d.textContent = Array.from(it.n)[0] || '・';
+            /* 開発者が付けたアイコン（画像か絵文字）があれば、それを出す */
+            if (/^data:image\/(png|webp|jpeg);base64,[A-Za-z0-9+\/=]+$/.test(it.i || '')) { const own = new Image(); own.alt = ''; own.src = it.i; own.style.cssText = 'width:100%;height:100%;object-fit:cover;background:#fff;'; d.textContent = ''; d.append(own); return d; }
+            if (it.i && it.i.length <= 8) { d.textContent = it.i; d.style.fontSize = '28px'; return d; }
             try {
                 const host = new URL(it.u).hostname;
                 const im = new Image(); im.alt = ''; im.referrerPolicy = 'no-referrer';
