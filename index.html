@@ -31,8 +31,8 @@
         } catch (e) {  }
     })();
     </script>
-    <meta name="pm-update-note" content="v1.1.0：予定の即時反映、読み込み中のバー、タイマーの重なりを修正、志望校の削除">
-<meta name="pm-version" content="1.1.0">
+    <meta name="pm-update-note" content="v1.2.0：ガラス風デザインをやめ、ダークのカレンダーを修正。設定ボタンを左へ。画面分割とバッジを削除">
+<meta name="pm-version" content="1.2.0">
 <title>学習ProMaster｜高校生のための学習管理アプリ（英語・国語・AI添削・タイマー・予定管理）</title>
     <meta name="description" content="学習ProMasterは、高校生のための学習管理アプリ。英語（英コミュ・論理表現・英単語帳）や国語（古典）の学習、AIによる解析・添削、勉強タイマー、カレンダー、成績管理を1つのアプリで。ホーム画面に追加して使えます（無料）。">
     <meta name="keywords" content="学習ProMaster,学習管理アプリ,高校生,勉強アプリ,英語,AI添削,古典,古文,英単語帳,論理表現,英コミュ,勉強タイマー,成績管理,定期考査">
@@ -1986,10 +1986,22 @@ body:has(#auth-loading-screen:not(.hidden)) :is(#floating-tools,#timer-panel,#ti
 .pm-loadbar b i{display:block;height:100%;background:#2f8f64;border-radius:99px;animation:pmload 4s cubic-bezier(.1,.7,.3,1) forwards}
 @keyframes pmload{from{width:4%}to{width:96%}}
 </style>
+<style id="pm-solid-css">
+/* ガラス風をやめて、不透明にする */
+*,*::before,*::after{-webkit-backdrop-filter:none!important;backdrop-filter:none!important}
+#slog-sheet-body,#timer-panel,#settings-drawer,#sticky-header,#bottom-tab-bar,.pm-sknav{background:#fff!important}
+.dark :is(#slog-sheet-body,#timer-panel,#settings-drawer,#sticky-header,#bottom-tab-bar,.pm-sknav){background:#0f1a15!important}
+:is([class*="bg-white/7"],[class*="bg-white/8"],[class*="bg-white/9"]){background-color:#fff!important}
+.dark :is([class*="dark:bg-slate-900/"],[class*="dark:bg-[#0c1713]/"],[class*="dark:bg-slate-800/"]){background-color:#14211b!important}
+/* ダーク時のカレンダーは透けない */
+html.dark.pm-cal-screen body,.dark #calendar-panel,.dark #calendar-panel .cal-bg,.dark #cal-fixed-ui>*{background-color:#0e1913!important}
+/* 画面分割はなくした */
+#mypage-split-btn,[onclick*="pmSplit"]{display:none!important}
+</style>
 </head>
 <body class="bg-white dark:bg-black text-slate-800 dark:text-slate-100 min-h-screen flex flex-col font-sans transition-colors duration-500 antialiased relative overflow-x-hidden w-full" style="padding-bottom: 72px;">
 <div id="pm-splash" role="img" aria-label="学習ProMaster">
-<div class="pm-sp-in"><div class="pm-loadbar" role="progressbar" aria-label="読み込み中"><b><i></i></b><span>v1.1.0</span></div>
+<div class="pm-sp-in"><div class="pm-loadbar" role="progressbar" aria-label="読み込み中"><b><i></i></b><span>v1.2.0</span></div>
 <div class="pm-sp-row">
 <svg class="pm-sp-mark" viewBox="30 20 390 420" aria-hidden="true">
 <path d="M60 118L222 30L388 118L335 148L222 98L112 148Z" fill="#1b7a52"/>
@@ -2128,7 +2140,7 @@ html.dark .dev-tab.is-on{background:#1e293b;color:#fff;box-shadow:none}
 @media (prefers-reduced-motion:reduce){ .pm-ls-ring,.pm-ls-logo{ animation-duration:4s; } }
     </style>
     <div id="auth-loading-screen" role="status" aria-live="polite" aria-label="読み込み中" class="fixed inset-0 z-[1005] bg-slate-50 dark:bg-[#0e1913] overflow-hidden">
-        <div class="pm-ls" aria-hidden="true"><i class="pm-ls-ring"></i><span class="pm-ls-logo"></span></div><div class="pm-loadbar" role="progressbar" aria-label="読み込み中"><b><i></i></b><span>v1.1.0</span></div>
+        <div class="pm-ls" aria-hidden="true"><i class="pm-ls-ring"></i><span class="pm-ls-logo"></span></div><div class="pm-loadbar" role="progressbar" aria-label="読み込み中"><b><i></i></b><span>v1.2.0</span></div>
         <div aria-hidden="true" class="relative z-10 min-h-screen flex flex-col w-full">
             <div class="pm-skhead w-full bg-white dark:bg-[#0c1713] border-b border-slate-200 dark:border-slate-800"></div>
             <div class="pm-skl-main">
@@ -2484,7 +2496,7 @@ html.dark .dev-tab.is-on{background:#1e293b;color:#fff;box-shadow:none}
                     </button>
                 </div>
         </div>
-    <p class="text-center text-[11px] font-bold text-slate-400 py-2 shrink-0">バージョン 1.1.0</p>
+    <p class="text-center text-[11px] font-bold text-slate-400 py-2 shrink-0">バージョン 1.2.0</p>
 </aside>
 
     <div id="account-modal" class="nw-root am-root hidden" role="dialog" aria-modal="true" aria-label="アカウント">
@@ -3475,7 +3487,9 @@ html.am-open #bottom-tab-bar, html.am-open #feedback-fab, html.am-open #floating
 
             <section id="mypage-panel" class="hidden w-full max-w-2xl mx-auto animate-fade-in">
             <div class="flex items-center justify-between">
-                <h1 class="text-xl font-bold text-slate-900 dark:text-white">マイページ</h1>
+                <div class="flex items-center gap-2"><button id="mypage-settings-btn" onclick="openSettingsDrawer()" class="p-2 rounded-full hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-500 dark:text-slate-400 transition-colors" title="設定・アカウント" aria-label="設定・アカウントを開く">
+                        <i data-lucide="settings" class="w-5 h-5"></i>
+                    </button><h1 class="text-xl font-bold text-slate-900 dark:text-white">マイページ</h1></div>
                 <div class="flex items-center gap-1">
                     <button id="mypage-split-btn" onclick="pmSplitOpenChooser()" class="p-2 rounded-full hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-500 dark:text-slate-400 transition-colors" title="画面分割" aria-label="画面を分割する">
                         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="w-5 h-5" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 12h18"/></svg>
@@ -3483,9 +3497,6 @@ html.am-open #bottom-tab-bar, html.am-open #feedback-fab, html.am-open #floating
                     <button onclick="toggleAnnouncementModal(true)" class="relative p-2 rounded-full hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-500 dark:text-slate-400 transition-colors" title="お知らせ" aria-label="お知らせ">
                         <i data-lucide="bell" class="w-5 h-5"></i>
                         <span id="mypage-announcement-dot" class="hidden absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-rose-500"></span>
-                    </button>
-                    <button id="mypage-settings-btn" onclick="openSettingsDrawer()" class="p-2 rounded-full hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-500 dark:text-slate-400 transition-colors" title="設定・アカウント" aria-label="設定・アカウントを開く">
-                        <i data-lucide="settings" class="w-5 h-5"></i>
                     </button>
                 </div>
             </div>
@@ -3596,7 +3607,7 @@ html.am-open #bottom-tab-bar, html.am-open #feedback-fab, html.am-open #floating
                     </div>
 
 
-                    <div>
+                    <div hidden>
                         <p class="text-[10px] font-black uppercase tracking-widest text-slate-400 mb-1.5 ml-1">バッジ</p>
                         <div id="study-badge-grid" class="grid grid-cols-4 gap-2"></div>
                     </div>
@@ -4705,8 +4716,8 @@ html.am-open #bottom-tab-bar, html.am-open #feedback-fab, html.am-open #floating
                     </div>
                 </label>
 
-                <label class="flex items-center space-x-3 p-3 bg-slate-50 dark:bg-slate-800/60 rounded-xl cursor-pointer hover:bg-slate-100 dark:hover:bg-slate-800 transition-all">
-                    <input type="checkbox" id="reset-announcement" class="w-4 h-4 accent-rose-500">
+                <label hidden style="display:none" class="flex items-center space-x-3 p-3 bg-slate-50 dark:bg-slate-800/60 rounded-xl cursor-pointer hover:bg-slate-100 dark:hover:bg-slate-800 transition-all">
+                    <input type="checkbox" id="reset-announcement" disabled class="w-4 h-4 accent-rose-500">
                     <div>
                         <p class="text-xs font-black text-slate-800 dark:text-slate-200">お知らせ既読状態</p>
                         <p class="text-[10px] text-slate-500 dark:text-slate-400">お知らせの赤い点と通知を、もう一度表示</p>
@@ -28081,7 +28092,7 @@ async function devUsageLoadTrend(selected) {
     }
 
     function start(keyA, keyB) {
-        if (S.open) return;
+        return; /* 画面分割は削除 */
         if (!window.currentAppUser) { toast('ログインすると、画面分割が使えます'); return; }
         try { if (typeof closeSettingsDrawer === 'function') closeSettingsDrawer(); } catch (_) {}
         const base = (function () { const u = new URL(location.href.split('#')[0]); if (isH()) u.searchParams.set('pmtabs', '1'); else u.searchParams.delete('pmtabs'); return u.toString(); })();
@@ -28246,7 +28257,7 @@ async function devUsageLoadTrend(selected) {
         $('pm-split-label-b').textContent = h ? '▶ 右の画面' : '▼ 下の画面';
     }
     function openChooser() {
-        if (S.open) return;
+        return; /* 画面分割は削除 */
         if (!window.currentAppUser) { toast('ログインすると、画面分割が使えます'); return; }
         const last = readLast(), cur = currentKey();
         pick.a = available(cur) ? cur : 'mypage';
