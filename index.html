@@ -25536,6 +25536,8 @@ async function devUsageLoadTrend(selected) {
                 window._pmLoadedUid = window.currentAppUser ? window.currentAppUser.uid : null;
                 if (typeof refreshCalendarIfVisible === 'function') refreshCalendarIfVisible();
                 if (typeof renderPresetSectionGrid === 'function') renderPresetSectionGrid();
+                /* 予定が届いたら、カレンダーを開かなくても、マイページの「直近の予定」を描き直す */
+                try { if (typeof renderScheduleSection === 'function') renderScheduleSection(); if (typeof renderUpcomingScheduleOnMyPage === 'function') renderUpcomingScheduleOnMyPage(); } catch (e) { console.warn('直近の予定の表示', e); }
             } catch (e) { console.warn('限定データを読み込めませんでした', e); }
         }
         /* ===== 学籍番号（橘用） ===== 学年1けた＋組1けた＋番号2けた（例：2年2組2番 → 2202）。1人1回だけ登録 */
