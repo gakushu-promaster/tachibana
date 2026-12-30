@@ -3543,16 +3543,7 @@ html.am-open #bottom-tab-bar, html.am-open #feedback-fab, html.am-open #floating
                     </div>
                 </div>
 
-                <div>
-                    <div class="flex items-center justify-between mb-1.5 ml-1">
-                        <p class="text-[10px] font-black uppercase tracking-widest text-slate-400">志望校</p>
-                        <button onclick="openTargetSchoolsModal()" class="text-[11px] font-black text-cyan-600 dark:text-cyan-400">編集</button>
-                    </div>
-                    <div id="target-schools-list" class="bg-white dark:bg-[#111c17] border border-slate-200 dark:border-slate-800 rounded-2xl divide-y divide-slate-100 dark:divide-slate-800 overflow-hidden"></div>
-                    <button onclick="openTargetSchoolsModal()" id="target-schools-empty" class="hidden w-full text-xs font-bold text-slate-400 text-center py-6 border border-dashed border-slate-200 dark:border-slate-800 rounded-2xl hover:bg-slate-50 dark:hover:bg-slate-800/40 transition-colors">
-                        ＋ 志望校を追加する
-                    </button>
-                </div>
+                
 
                 <div class="space-y-2.5">
                     <p class="text-[10px] font-black uppercase tracking-widest text-slate-400 mb-1.5 ml-1">学習の記録</p>
@@ -5518,16 +5509,7 @@ html.am-open #bottom-tab-bar, html.am-open #feedback-fab, html.am-open #floating
                     <div><label for="ps-bio" class="block text-xs font-medium text-slate-500 dark:text-slate-400 mb-1.5">ひとこと</label><input id="ps-bio" type="text" placeholder="目標をひとことで書いてみよう" class="w-full px-3 py-2.5 text-sm" ></div>
                 </section>
 
-                <section class="space-y-4">
-                    <h3 class="text-sm font-semibold text-slate-900 dark:text-white">目標</h3>
-                    <div>
-                        <div class="flex items-center justify-between mb-2">
-                            <p class="text-xs font-medium text-slate-500 dark:text-slate-400">志望校</p>
-                            <button onclick="openTargetSchoolsModal()" class="text-xs font-medium hover:underline" style="color:var(--pm-accent)">編集する</button>
-                        </div>
-                        <p id="ps-target-schools" class="text-sm text-slate-900 dark:text-white leading-relaxed"></p>
-                    </div>
-                </section>
+                
 
                 <section data-pm-restricted class="space-y-4">
                     <h3 class="text-sm font-semibold text-slate-900 dark:text-white">クラス</h3>
@@ -7115,6 +7097,12 @@ html.am-open #bottom-tab-bar, html.am-open #feedback-fab, html.am-open #floating
                 } catch (e) { return null; }
             },
 
+            /* 開発者サイトの変更を、開いたままで受け取る */
+            watchProtected(cb) {
+                const on = (ref, kind) => { let first = true; onSnapshot(ref, () => { if (first) { first = false; return; } cb(kind); }, e => console.warn('反映の受け取り', e)); };
+                ['classes', 'globalSchedules', 'seasonal'].forEach(id => on(doc(db, 'protected', id), 'data'));
+                on(collection(db, 'protected_sections'), 'data'); on(doc(db, 'protected', 'links'), 'links'); on(doc(db, 'publicConfig', 'main'), 'config');
+            },
             async loadProtected() {
 
                 const one = async (id) => { const s = await getDoc(doc(db, 'protected', id)); return s.exists() ? JSON.parse(s.data().json || 'null') : null; };
@@ -10067,8 +10055,10 @@ return `${linkEl.open} class="relative block pb-3 border-b border-slate-200 dark
                 }
                 if (Array.isArray(cfg.extraSections)) {
                     cfg.extraSections.forEach(sec => {
-                        if (sec && sec.id && !PRESET_SECTIONS.find(p => p.id === sec.id)) {
-                            PRESET_SECTIONS.push(sec);
+                        const old = sec && sec.id && PRESET_SECTIONS.find(p => p.id === sec.id);
+                        if (old && old._remote) Object.assign(old, sec);
+                        if (sec && sec.id && !old) {
+                            sec._remote = true; PRESET_SECTIONS.push(sec);
                         }
                     });
                 }
@@ -25640,6 +25630,14 @@ async function devUsageLoadTrend(selected) {
             pmSnoShow('wait', { no: r.no });
         }
         window.addEventListener('app-official-resolved', () => { setTimeout(() => { try { pmCheckStudentNo(); } catch (e) {} try { pmApplyEmblem(); } catch (e) {} try { pmApplyTachibanaCards(); } catch (e) {} }, 300); });
+        let pmWatching = false; const pmLiveT = {};
+        function pmWatchProtected() {
+            if (pmWatching || !window._remoteProtectedInFirestore || !pmIsAllowed() || !window.AppFirebase.watchProtected) return;
+            pmWatching = true;
+            window.AppFirebase.watchProtected(kind => { clearTimeout(pmLiveT[kind]); pmLiveT[kind] = setTimeout(async () => {
+                try { if (kind === 'config') await loadRemoteConfig(); else if (kind === 'links') await pmApplyTachibanaCards(); else await pmLoadProtectedContent(); } catch (e) { console.warn('反映', e); }
+            }, 500); });
+        }
         async function pmRefreshMembership() {
             window._pmIsMember = false;
             if (window.currentAppUser && window._remoteProtectedInFirestore) window._pmIsMember = await window.AppFirebase.getMembership();
@@ -25649,6 +25647,7 @@ async function devUsageLoadTrend(selected) {
             pmUpdateInviteCard();
             pmApplyAccessVisibility();
             await pmLoadProtectedContent();
+            pmWatchProtected();
             pmMaybePromptInvite();
             try { pmApplyEmblem(); } catch (e) {}
             try { pmApplyTachibanaCards(); } catch (e) {}
